@@ -109,14 +109,15 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                 return;
             var source = new SourceApplication(_executableHandle, _executableName, _executableTitle, _executablePath);
 
-            var dataObj = await NativeClipboard.ReadWithRetryAsync(
+            var hasNativeImage = ClipboardMonitorInstance.ObservableFormats.Images && NativeClipboard.HasImage();
+            var dataObj = hasNativeImage ? null : await NativeClipboard.ReadWithRetryAsync(
                 () => Task.FromResult<DataPackageView?>(Clipboard.GetContent()),
                 NativeClipboard.GetClipboardSequenceNumber, sequence);
 
             if (ClipboardMonitorInstance.ObservableFormats.Images &&
-                (NativeClipboard.HasImage() || (dataObj != null && IsDataImage(dataObj))))
+                (hasNativeImage || (dataObj != null && IsDataImage(dataObj))))
             {
-                var capturedImage = await NativeClipboard.ReadWithRetryAsync(async () =>
+                var capturedImage = await NativeClipboard.ReadWithRetryAsync<System.Windows.Media.Imaging.BitmapSource>(async () =>
                 {
                     var png = NativeClipboard.ReadPng();
                     if (png != null)
@@ -125,6 +126,15 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                         catch (Exception ex) when (ex is NotSupportedException || ex is FileFormatException || ex is ArgumentException)
                         {
                             _context.LogWarn(ClassName, "Native PNG decode failed; trying bitmap fallback.");
+                        }
+                    }
+                    var dib = NativeClipboard.ReadDib();
+                    if (dib != null)
+                    {
+                        try { return NativeClipboard.DecodePng(NativeClipboard.WrapDib(dib)); }
+                        catch (Exception ex) when (ex is NotSupportedException || ex is FileFormatException || ex is ArgumentException || ex is FormatException)
+                        {
+                            _context.LogWarn(ClassName, "Native DIB decode failed; trying bitmap fallback.");
                         }
                     }
                     // Refresh the view on every attempt, rather than reusing a stale WinRT view.

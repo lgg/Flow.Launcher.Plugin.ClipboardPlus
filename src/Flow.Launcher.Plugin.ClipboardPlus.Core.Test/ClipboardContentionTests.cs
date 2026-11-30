@@ -16,6 +16,28 @@ public class ClipboardContentionTests
     }
 
     [Fact]
+    public void WrapsStandardPackedDibAsBmp()
+    {
+        var dib = new byte[44];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(dib, 40);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(4), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(8), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(12), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(14), 24);
+        var bmp = NativeClipboard.WrapDib(dib);
+        Assert.Equal((byte)'B', bmp[0]);
+        Assert.Equal((byte)'M', bmp[1]);
+        Assert.Equal(54u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bmp.AsSpan(10)));
+        Assert.Equal(dib, bmp[14..]);
+    }
+
+    [Fact]
+    public void RejectsTruncatedDib()
+    {
+        Assert.Throws<FormatException>(() => NativeClipboard.WrapDib(new byte[4]));
+    }
+
+    [Fact]
     public async Task RetriesBusyClipboardAndReturnsExpectedData()
     {
         int calls = 0;

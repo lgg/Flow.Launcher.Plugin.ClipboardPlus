@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Buffers.Binary;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -38,18 +39,43 @@ public static class NativeClipboard
 
     internal static byte[] EncodeText(string text) => Encoding.Unicode.GetBytes(text + "\0");
 
-    public static void SetText(string text)
+    public static void SetText(string text) => SetFormats((UnicodeText, EncodeText(text)));
+
+    public static void SetImage(BitmapSource image)
     {
-        var bytes = EncodeText(text);
-        var memory = GlobalAlloc(Moveable, (UIntPtr)bytes.Length);
-        if (memory == IntPtr.Zero) throw new Win32Exception();
+        var png = RegisterClipboardFormat("PNG");
+        if (png == 0) throw new Win32Exception();
+        var pngEncoder = new PngBitmapEncoder();
+        pngEncoder.Frames.Add(BitmapFrame.Create(image));
+        using var pngStream = new MemoryStream();
+        pngEncoder.Save(pngStream);
+
+        // Provide a conventional DIB as well, for applications which do not accept PNG.
+        var bmpEncoder = new BmpBitmapEncoder();
+        bmpEncoder.Frames.Add(BitmapFrame.Create(image));
+        using var bmpStream = new MemoryStream();
+        bmpEncoder.Save(bmpStream);
+        SetFormats((Dib, bmpStream.ToArray()[14..]), (png, pngStream.ToArray()));
+    }
+
+    private static void SetFormats(params (uint Format, byte[] Bytes)[] formats)
+    {
+        var allocations = new IntPtr[formats.Length];
         IntPtr owner = IntPtr.Zero;
         try
         {
-            var pointer = GlobalLock(memory);
-            if (pointer == IntPtr.Zero) throw new Win32Exception();
-            try { Marshal.Copy(bytes, 0, pointer, bytes.Length); }
-            finally { GlobalUnlock(memory); }
+            // Allocate and populate every format before opening the clipboard.
+            for (int i = 0; i < formats.Length; i++)
+            {
+                var bytes = formats[i].Bytes;
+                var memory = GlobalAlloc(Moveable, (UIntPtr)bytes.Length);
+                if (memory == IntPtr.Zero) throw new Win32Exception();
+                allocations[i] = memory;
+                var pointer = GlobalLock(memory);
+                if (pointer == IntPtr.Zero) throw new Win32Exception();
+                try { Marshal.Copy(bytes, 0, pointer, bytes.Length); }
+                finally { GlobalUnlock(memory); }
+            }
 
             // A real window is required: EmptyClipboard with a NULL owner cannot set data.
             owner = CreateWindowEx(0, "STATIC", "", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
@@ -58,14 +84,19 @@ public static class NativeClipboard
             try
             {
                 if (!EmptyClipboard()) throw new Win32Exception();
-                if (SetClipboardData(UnicodeText, memory) == IntPtr.Zero) throw new Win32Exception();
-                memory = IntPtr.Zero; // Windows owns the allocation after success.
+                for (int i = 0; i < formats.Length; i++)
+                {
+                    if (SetClipboardData(formats[i].Format, allocations[i]) == IntPtr.Zero)
+                        throw new Win32Exception();
+                    allocations[i] = IntPtr.Zero; // Windows owns the allocation after success.
+                }
             }
             finally { CloseClipboard(); }
         }
         finally
         {
-            if (memory != IntPtr.Zero) GlobalFree(memory);
+            foreach (var memory in allocations)
+                if (memory != IntPtr.Zero) GlobalFree(memory);
             if (owner != IntPtr.Zero) DestroyWindow(owner);
         }
     }
@@ -82,11 +113,18 @@ public static class NativeClipboard
     internal static byte[]? ReadPng()
     {
         var png = RegisterClipboardFormat("PNG");
-        if (png == 0 || !IsClipboardFormatAvailable(png)) return null;
+        return png == 0 ? null : ReadBytes(png);
+    }
+
+    internal static byte[]? ReadDib() => ReadBytes(DibV5) ?? ReadBytes(Dib);
+
+    private static byte[]? ReadBytes(uint format)
+    {
+        if (!IsClipboardFormatAvailable(format)) return null;
         if (!OpenClipboard(IntPtr.Zero)) throw new COMException("Clipboard is busy.", CantOpen);
         try
         {
-            var memory = GetClipboardData(png);
+            var memory = GetClipboardData(format);
             if (memory == IntPtr.Zero) return null;
             var size = GlobalSize(memory).ToUInt64();
             if (size == 0 || size > int.MaxValue) return null;
@@ -101,6 +139,37 @@ public static class NativeClipboard
             finally { GlobalUnlock(memory); }
         }
         finally { CloseClipboard(); }
+    }
+
+    // Wrap standard packed DIBs in a BMP file header. Unsupported layouts fall back to WPF.
+    internal static byte[] WrapDib(byte[] dib)
+    {
+        if (dib.Length < 40) throw new FormatException("Unsupported DIB header.");
+        var headerSize = BinaryPrimitives.ReadUInt32LittleEndian(dib);
+        if (headerSize != 40 && headerSize != 108 && headerSize != 124)
+            throw new FormatException("Unsupported DIB header.");
+        if (headerSize > dib.Length) throw new FormatException("Truncated DIB header.");
+        var bpp = BinaryPrimitives.ReadUInt16LittleEndian(dib.AsSpan(14));
+        var compression = BinaryPrimitives.ReadUInt32LittleEndian(dib.AsSpan(16));
+        var colors = BinaryPrimitives.ReadUInt32LittleEndian(dib.AsSpan(32));
+        if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+            throw new FormatException("Unsupported DIB bit depth.");
+        if (compression != 0 && compression != 3 && compression != 6)
+            throw new FormatException("Unsupported DIB compression.");
+        // Embedded color profiles can change the packed pixel offset; let WPF handle them.
+        if (headerSize == 124 && BinaryPrimitives.ReadUInt32LittleEndian(dib.AsSpan(112)) != 0)
+            throw new FormatException("DIB contains a color profile.");
+        if (colors == 0 && bpp <= 8) colors = 1u << bpp;
+        uint masks = headerSize == 40 ? compression == 3 ? 12u : compression == 6 ? 16u : 0u : 0u;
+        ulong offset = (ulong)headerSize + masks + (ulong)colors * 4;
+        if (offset >= (ulong)dib.Length) throw new FormatException("Invalid DIB pixel offset.");
+        var bmp = new byte[checked(dib.Length + 14)];
+        bmp[0] = (byte)'B';
+        bmp[1] = (byte)'M';
+        BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(2), (uint)bmp.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(10), (uint)(offset + 14));
+        dib.CopyTo(bmp, 14);
+        return bmp;
     }
 
     internal static BitmapSource DecodePng(byte[] bytes)

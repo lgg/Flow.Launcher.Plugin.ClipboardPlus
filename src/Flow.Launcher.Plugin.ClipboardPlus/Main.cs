@@ -1931,7 +1931,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         Clipboard.SetText((string)validObject, TextDataFormat.Rtf);
                         break;
                     case DataType.Image:
-                        Clipboard.SetImage((BitmapSource)validObject);
+                        NativeClipboard.SetImage((BitmapSource)validObject);
                         break;
                     case DataType.Files:
                         var paths = new StringCollection();
@@ -2296,7 +2296,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 if (FileUtils.IsImageFile(filePath))
                 {
                     var image = filePath.ToImage();
-                    Clipboard.SetImage(image);
+                    NativeClipboard.SetImage(image);
                 }
                 else
                 {
@@ -2340,7 +2340,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             }
             catch (Exception e)
             {
-                if (i == ClipboardRetryTimes - 1)
+                if (i == ClipboardRetryTimes - 1 || e is System.ComponentModel.Win32Exception)
                 {
                     return e;
                 }
