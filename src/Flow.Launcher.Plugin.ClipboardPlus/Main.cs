@@ -1088,9 +1088,9 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 AddClipboardDataItem(clipboardData, encodedImage);
             }
         }
-        catch (Exception e)
+        catch (Exception ex)
         {
-            Context.LogWarn(ClassName, $"Clipboard record processing failed (HRESULT 0x{e.HResult:X8}).");
+            Context.LogWarn(ClassName, $"Clipboard record processing failed (HRESULT 0x{ex.HResult:X8}).");
         }
         finally
         {

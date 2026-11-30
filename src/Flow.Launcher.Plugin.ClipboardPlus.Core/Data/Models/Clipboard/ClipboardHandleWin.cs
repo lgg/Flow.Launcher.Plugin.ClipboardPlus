@@ -119,7 +119,7 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
             {
                 var capturedImage = await NativeClipboard.ReadWithRetryAsync<System.Windows.Media.Imaging.BitmapSource>(async () =>
                 {
-                    var nativeImage = await Task.Run(() => NativeClipboard.ReadNativeImage(
+                    var nativeImage = await Task.Run(() => NativeClipboard.GetClipboardSequenceNumber() != sequence ? null : NativeClipboard.ReadNativeImage(
                         code => _context.LogWarn(ClassName, $"Native image decode failed (HRESULT 0x{code:X8}); trying next format.")));
                     if (nativeImage != null) return nativeImage;
                     if (_disposed || NativeClipboard.GetClipboardSequenceNumber() != sequence) return null;
