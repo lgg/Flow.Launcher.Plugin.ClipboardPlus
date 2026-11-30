@@ -105,6 +105,15 @@ public static class ContextExtensions
 #endif
     }
 
+    public static void LogExceptionWithoutNotification(this PluginInitContext? context, string className, string message, Exception e, [CallerMemberName] string methodName = "")
+    {
+#if DEBUG
+        context?.API.LogException(className, message, e, methodName);
+#else
+        PublicApi.Instance.LogException(className, message, e, methodName);
+#endif
+    }
+
     public static void OpenDirectory(this PluginInitContext? context, string DirectoryPath, string? FileNameOrFilePath = null)
     {
 #if DEBUG

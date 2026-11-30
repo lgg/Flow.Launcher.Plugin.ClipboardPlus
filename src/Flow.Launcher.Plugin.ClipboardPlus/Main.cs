@@ -1925,7 +1925,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 switch (dataType)
                 {
                     case DataType.PlainText:
-                        Clipboard.SetText((string)validObject);
+                        NativeClipboard.SetText((string)validObject);
                         break;
                     case DataType.RichText:
                         Clipboard.SetText((string)validObject, TextDataFormat.Rtf);
@@ -1953,7 +1953,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             }
             else
             {
-                Context.LogException(ClassName, "Copy to clipboard failed", exception);
+                Context.LogExceptionWithoutNotification(ClassName, "Copy to clipboard failed", exception);
                 Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                         Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard_exception());
             }
@@ -1997,7 +1997,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         {
             var exception = await RetryActionOnSTAThreadAsync(() =>
             {
-                Clipboard.SetText(validObject);
+                NativeClipboard.SetText(validObject);
             });
             if (exception == null)
             {
@@ -2010,7 +2010,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             }
             else
             {
-                Context.LogException(ClassName, "Copy to clipboard failed", exception);
+                Context.LogExceptionWithoutNotification(ClassName, "Copy to clipboard failed", exception);
                 Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                     Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard_exception());
             }
@@ -2062,7 +2062,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             }
             else
             {
-                Context.LogException(ClassName, "Copy to clipboard failed", exception);
+                Context.LogExceptionWithoutNotification(ClassName, "Copy to clipboard failed", exception);
                 Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                     Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard_exception());
             }
@@ -2107,7 +2107,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             }
             else
             {
-                Context.LogException(ClassName, "Copy to clipboard failed", exception);
+                Context.LogExceptionWithoutNotification(ClassName, "Copy to clipboard failed", exception);
                 Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                     Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard_exception());
             }
@@ -2161,7 +2161,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             return;
         }
 
-        var exception = await RetryActionOnSTAThreadAsync(() => Clipboard.SetText(text));
+        var exception = await RetryActionOnSTAThreadAsync(() => NativeClipboard.SetText(text));
         if (exception == null)
         {
             if (Settings.ShowNotification)
@@ -2173,7 +2173,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         }
         else
         {
-            Context.LogException(ClassName, "Copy file names as text to clipboard failed", exception);
+            Context.LogExceptionWithoutNotification(ClassName, "Copy file names as text to clipboard failed", exception);
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                 Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard_exception());
         }
@@ -2256,7 +2256,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             var filePathText = string.Join(Environment.NewLine, filePaths);
             var exception = await RetryActionOnSTAThreadAsync(() =>
             {
-                Clipboard.SetText(filePathText);
+                NativeClipboard.SetText(filePathText);
             });
             if (exception == null)
             {
@@ -2269,7 +2269,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             }
             else
             {
-                Context.LogException(ClassName, "Copy to clipboard failed", exception);
+                Context.LogExceptionWithoutNotification(ClassName, "Copy to clipboard failed", exception);
                 Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                     Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard_exception());
             }
@@ -2301,7 +2301,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 else
                 {
                     var text = File.ReadAllText(filePath);
-                    Clipboard.SetText(text);
+                    NativeClipboard.SetText(text);
                 }
             });
             if (exception == null)
@@ -2315,7 +2315,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             }
             else
             {
-                Context.LogException(ClassName, "Copy to clipboard failed", exception);
+                Context.LogExceptionWithoutNotification(ClassName, "Copy to clipboard failed", exception);
                 Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                     Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard_exception());
             }
