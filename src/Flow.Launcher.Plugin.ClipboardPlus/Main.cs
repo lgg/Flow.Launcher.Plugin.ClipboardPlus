@@ -1072,17 +1072,25 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             return;
         }
 
+        // Capture event-specific text before awaiting the shared record lock.
+        var clipboardText = clipboardMonitor.ClipboardText;
+        var clipboardRtfText = clipboardMonitor.ClipboardRtfText;
+        var capturedAt = DateTime.Now;
         await RecordsLock.WaitAsync();
         try
         {
             // get clipboard data
-            var clipboardData = GetClipboardDataItem(e.Content, e.DataType, StringUtils.GetGuid(), DateTime.Now, e.SourceApplication, clipboardMonitor.ClipboardText, clipboardMonitor.ClipboardRtfText, out var encodedImage);
+            var clipboardData = GetClipboardDataItem(e.Content, e.DataType, StringUtils.GetGuid(), capturedAt, e.SourceApplication, clipboardText, clipboardRtfText, out var encodedImage);
 
             // add clipboard data
             if (!clipboardData.IsNull())
             {
                 AddClipboardDataItem(clipboardData, encodedImage);
             }
+        }
+        catch (Exception e)
+        {
+            Context.LogWarn(ClassName, $"Clipboard record processing failed (HRESULT 0x{e.HResult:X8}).");
         }
         finally
         {

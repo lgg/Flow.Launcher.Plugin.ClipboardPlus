@@ -84,6 +84,12 @@ public static class NativeClipboard
     {
         var png = RegisterClipboardFormat("PNG");
         if (png == 0) throw new Win32Exception();
+        var (pngBytes, dibBytes) = EncodeImage(image);
+        SetFormats((png, pngBytes), (Dib, dibBytes));
+    }
+
+    internal static (byte[] Png, byte[] Dib) EncodeImage(BitmapSource image)
+    {
         var pngEncoder = new PngBitmapEncoder();
         pngEncoder.Frames.Add(BitmapFrame.Create(image));
         using var pngStream = new MemoryStream();
@@ -94,7 +100,7 @@ public static class NativeClipboard
         bmpEncoder.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(image, PixelFormats.Bgr24, null, 0)));
         using var bmpStream = new MemoryStream();
         bmpEncoder.Save(bmpStream);
-        SetFormats((png, pngStream.ToArray()), (Dib, bmpStream.ToArray()[14..]));
+        return (pngStream.ToArray(), bmpStream.ToArray()[14..]);
     }
 
     private static void SetFormats(params (uint Format, byte[] Bytes)[] formats)
@@ -120,6 +126,7 @@ public static class NativeClipboard
             owner = CreateWindowEx(0, "STATIC", "", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             if (owner == IntPtr.Zero) throw new Win32Exception();
             if (!OpenClipboard(owner)) throw new COMException("Clipboard is busy.", CantOpen);
+            bool transferred = false;
             try
             {
                 if (!EmptyClipboard()) throw new Win32Exception();
@@ -129,8 +136,14 @@ public static class NativeClipboard
                         throw new Win32Exception();
                     allocations[i] = IntPtr.Zero; // Windows owns the allocation after success.
                 }
+                transferred = true;
             }
-            finally { CloseClipboard(); }
+            finally
+            {
+                // Never retry after EmptyClipboard/SetClipboardData: another application may
+                // already have consumed the data or placed a newer item in the clipboard.
+                if (!CloseClipboard() && transferred) throw new Win32Exception();
+            }
         }
         finally
         {
@@ -227,6 +240,7 @@ public static class NativeClipboard
 
     internal static async Task<Exception?> WriteWithRetryAsync(Func<Task> write, int attempts = 8, int delayMs = 100)
     {
+        if (attempts <= 0) throw new ArgumentOutOfRangeException(nameof(attempts));
         for (int i = 0; i < attempts; i++)
         {
             try
@@ -272,6 +286,7 @@ public static class NativeClipboard
     internal static async Task<T?> ReadWithRetryAsync<T>(Func<Task<T?>> read, Func<uint> sequence,
         uint expectedSequence, int attempts = 10, int delayMs = 60) where T : class
     {
+        if (attempts <= 0) throw new ArgumentOutOfRangeException(nameof(attempts));
         for (var i = 0; i < attempts; i++)
         {
             if (sequence() != expectedSequence) return null;

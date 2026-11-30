@@ -124,11 +124,19 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                     if (nativeImage != null) return nativeImage;
                     if (_disposed || NativeClipboard.GetClipboardSequenceNumber() != sequence) return null;
                     // Refresh the view on every attempt, rather than reusing a stale WinRT view.
-                    var view = Clipboard.GetContent();
-                    if (view != null && IsDataImage(view))
+                    try
                     {
-                        var image = await GetImageContentAsync(view, code => _context.LogWarn(ClassName, $"WinRT image read failed (HRESULT 0x{code:X8})."));
-                        if (image != null) return image;
+                        var view = Clipboard.GetContent();
+                        if (view != null && IsDataImage(view))
+                        {
+                            var image = await GetImageContentAsync(view, code => _context.LogWarn(ClassName, $"WinRT image read failed (HRESULT 0x{code:X8})."));
+                            if (image != null) return image;
+                        }
+                    }
+                    catch (COMException ex) when (ex.HResult == DV_E_FORMATETC || ex.HResult == DV_E_TYMED ||
+                        ex.HResult == DV_E_CLIPFORMAT || ex.HResult == CLIPBOARD_E_BAD_DATA)
+                    {
+                        _context.LogWarn(ClassName, $"WinRT image format unavailable (HRESULT 0x{ex.HResult:X8}); trying WPF fallback.");
                     }
                     // WPF can expose a bitmap for native DIB/DIBV5 clipboard formats.
                     return await Win32Helper.StartSTATaskAsync(() =>

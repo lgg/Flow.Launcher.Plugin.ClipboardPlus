@@ -80,6 +80,46 @@ public class ClipboardContentionTests
     }
 
     [Fact]
+    public async Task EncodedPngAndDibRoundTripSyntheticPixels()
+    {
+        await Win32Helper.StartSTATaskAsync(() =>
+        {
+            var source = System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96,
+                System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 10, 20, 30, 255 }, 4);
+            source.Freeze();
+            var (png, dib) = NativeClipboard.EncodeImage(source);
+            foreach (var item in new[] { (png, false), (dib, true) })
+            {
+                var restored = NativeClipboard.TryDecodeImage(item.Item1, item.Item2);
+                Assert.NotNull(restored);
+                Assert.True(restored.IsFrozen);
+                Assert.Equal(1, restored.PixelWidth);
+                Assert.Equal(1, restored.PixelHeight);
+                var converted = new System.Windows.Media.Imaging.FormatConvertedBitmap(restored,
+                    System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                var pixel = new byte[4];
+                converted.CopyPixels(pixel, 4, 0);
+                Assert.Equal(new byte[] { 10, 20, 30, 255 }, pixel);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task SequenceChangeDuringContentionStopsFurtherAttempts()
+    {
+        int calls = 0;
+        uint sequence = 7;
+        var result = await NativeClipboard.ReadWithRetryAsync<string>(() =>
+        {
+            calls++;
+            sequence++;
+            throw new COMException("Synthetic", NativeClipboard.CantOpen);
+        }, () => sequence, 7, delayMs: 0);
+        Assert.Null(result);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void InvalidImageDataReturnsNullAndReportsError()
     {
         int? code = null;
