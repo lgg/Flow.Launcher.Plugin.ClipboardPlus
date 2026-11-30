@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
+using System.Windows.Media;
 
 namespace Flow.Launcher.Plugin.ClipboardPlus.Core.Helpers;
 
@@ -90,10 +91,10 @@ public static class NativeClipboard
 
         // Provide a conventional DIB as well, for applications which do not accept PNG.
         var bmpEncoder = new BmpBitmapEncoder();
-        bmpEncoder.Frames.Add(BitmapFrame.Create(image));
+        bmpEncoder.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(image, PixelFormats.Bgr24, null, 0)));
         using var bmpStream = new MemoryStream();
         bmpEncoder.Save(bmpStream);
-        SetFormats((Dib, bmpStream.ToArray()[14..]), (png, pngStream.ToArray()));
+        SetFormats((png, pngStream.ToArray()), (Dib, bmpStream.ToArray()[14..]));
     }
 
     private static void SetFormats(params (uint Format, byte[] Bytes)[] formats)
@@ -223,6 +224,49 @@ public static class NativeClipboard
     }
 
     internal static bool IsBusy(Exception exception) => exception.HResult == CantOpen;
+
+    internal static async Task<Exception?> WriteWithRetryAsync(Func<Task> write, int attempts = 8, int delayMs = 100)
+    {
+        for (int i = 0; i < attempts; i++)
+        {
+            try
+            {
+                await write().ConfigureAwait(false);
+                return null;
+            }
+            catch (Exception e)
+            {
+                if (!IsBusy(e) || i == attempts - 1) return e;
+                await Task.Delay(delayMs).ConfigureAwait(false);
+            }
+        }
+        throw new ArgumentOutOfRangeException(nameof(attempts));
+    }
+
+    internal static BitmapSource? TryDecodeImage(byte[] bytes, bool isDib, Action<int>? onError = null)
+    {
+        try { return DecodeImage(isDib ? WrapDib(bytes) : bytes); }
+        catch (Exception e) when (e is NotSupportedException || e is FileFormatException ||
+            e is ArgumentException || e is FormatException || e is COMException)
+        {
+            onError?.Invoke(e.HResult);
+            return null;
+        }
+    }
+
+    internal static BitmapSource? ReadNativeImage(Action<int>? onDecodeError = null)
+    {
+        var png = ReadPng();
+        if (png != null && TryDecodeImage(png, false, onDecodeError) is BitmapSource image)
+            return image;
+        foreach (var version5 in new[] { true, false })
+        {
+            var dib = ReadDib(version5);
+            if (dib != null && TryDecodeImage(dib, true, onDecodeError) is BitmapSource bitmap)
+                return bitmap;
+        }
+        return null;
+    }
 
     // A failed read is retried only while the clipboard is still the same generation.
     internal static async Task<T?> ReadWithRetryAsync<T>(Func<Task<T?>> read, Func<uint> sequence,

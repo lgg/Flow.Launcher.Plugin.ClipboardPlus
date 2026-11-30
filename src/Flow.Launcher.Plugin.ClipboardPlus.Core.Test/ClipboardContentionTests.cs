@@ -18,7 +18,7 @@ public class ClipboardContentionTests
     [Fact]
     public void EncodesFileDropWithWideHeaderAndDoubleTerminator()
     {
-        var paths = new[] { @"C:\\synthetic\\one.txt", @"C:\\synthetic\\two.txt" };
+        var paths = new[] { @"C:\synthetic\one.txt", @"C:\synthetic\two.txt" };
         var data = NativeClipboard.EncodeFileDrop(paths);
         Assert.Equal(20u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data));
         Assert.Equal(1u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(16)));
@@ -36,6 +36,55 @@ public class ClipboardContentionTests
     {
         const string rtf = @"{\rtf1\ansi Synthetic \u937?}";
         Assert.Equal(Encoding.ASCII.GetBytes(rtf + "\0"), NativeClipboard.EncodeRtf(rtf, Encoding.ASCII));
+    }
+
+    [Fact]
+    public async Task BusyWriteRetriesUntilSuccess()
+    {
+        int calls = 0;
+        var error = await NativeClipboard.WriteWithRetryAsync(() =>
+        {
+            if (++calls < 3) throw new COMException("Synthetic", NativeClipboard.CantOpen);
+            return Task.CompletedTask;
+        }, delayMs: 0);
+        Assert.Null(error);
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public async Task BusyWriteReportsFinalFailure()
+    {
+        int calls = 0;
+        var failure = new COMException("Synthetic", NativeClipboard.CantOpen);
+        var result = await NativeClipboard.WriteWithRetryAsync(() =>
+        {
+            calls++;
+            throw failure;
+        }, attempts: 3, delayMs: 0);
+        Assert.Same(failure, result);
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public async Task PermanentWriteFailureIsNotRetried()
+    {
+        int calls = 0;
+        var failure = new InvalidOperationException("Synthetic");
+        var result = await NativeClipboard.WriteWithRetryAsync(() =>
+        {
+            calls++;
+            throw failure;
+        }, delayMs: 0);
+        Assert.Same(failure, result);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void InvalidImageDataReturnsNullAndReportsError()
+    {
+        int? code = null;
+        Assert.Null(NativeClipboard.TryDecodeImage(new byte[4], true, value => code = value));
+        Assert.NotNull(code);
     }
 
     [Fact]
