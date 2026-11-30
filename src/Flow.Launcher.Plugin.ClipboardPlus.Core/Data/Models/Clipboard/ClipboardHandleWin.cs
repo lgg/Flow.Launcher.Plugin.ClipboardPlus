@@ -98,7 +98,7 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
         try
         {
             // If clipboard-monitoring is enabled, proceed to listening.
-            if ((!Ready) || ClipboardMonitorInstance == null || (!ClipboardMonitorInstance.MonitorClipboard))
+            if (_disposed || (!Ready) || ClipboardMonitorInstance == null || (!ClipboardMonitorInstance.MonitorClipboard))
             {
                 return;
             }
@@ -122,19 +122,20 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                     var png = NativeClipboard.ReadPng();
                     if (png != null)
                     {
-                        try { return NativeClipboard.DecodePng(png); }
-                        catch (Exception ex) when (ex is NotSupportedException || ex is FileFormatException || ex is ArgumentException)
+                        try { return NativeClipboard.DecodeImage(png); }
+                        catch (Exception ex) when (ex is NotSupportedException || ex is FileFormatException || ex is ArgumentException || ex is COMException)
                         {
-                            _context.LogWarn(ClassName, "Native PNG decode failed; trying bitmap fallback.");
+                            _context.LogWarn(ClassName, $"Native PNG decode failed (HRESULT 0x{ex.HResult:X8}); trying bitmap fallback.");
                         }
                     }
-                    var dib = NativeClipboard.ReadDib();
-                    if (dib != null)
+                    foreach (var version5 in new[] { true, false })
                     {
-                        try { return NativeClipboard.DecodePng(NativeClipboard.WrapDib(dib)); }
-                        catch (Exception ex) when (ex is NotSupportedException || ex is FileFormatException || ex is ArgumentException || ex is FormatException)
+                        var dib = NativeClipboard.ReadDib(version5);
+                        if (dib == null) continue;
+                        try { return NativeClipboard.DecodeImage(NativeClipboard.WrapDib(dib)); }
+                        catch (Exception ex) when (ex is NotSupportedException || ex is FileFormatException || ex is ArgumentException || ex is FormatException || ex is COMException)
                         {
-                            _context.LogWarn(ClassName, "Native DIB decode failed; trying bitmap fallback.");
+                            _context.LogWarn(ClassName, $"Native DIB decode failed (HRESULT 0x{ex.HResult:X8}); trying next format.");
                         }
                     }
                     // Refresh the view on every attempt, rather than reusing a stale WinRT view.
@@ -153,7 +154,7 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                     });
                 }, NativeClipboard.GetClipboardSequenceNumber, sequence);
 
-                if (capturedImage != null && Ready && ClipboardMonitorInstance.MonitorClipboard)
+                if (capturedImage != null && !_disposed && Ready && ClipboardMonitorInstance.MonitorClipboard && NativeClipboard.GetClipboardSequenceNumber() == sequence)
                 {
                     ClipboardMonitorInstance.ClipboardImage = capturedImage;
                     ClipboardMonitorInstance.Invoke(capturedImage, DataType.Image, source);
@@ -165,26 +166,22 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                 return;
             }
 
-            if (dataObj is null || NativeClipboard.GetClipboardSequenceNumber() != sequence)
+            if (_disposed || !Ready || !ClipboardMonitorInstance.MonitorClipboard || dataObj is null || NativeClipboard.GetClipboardSequenceNumber() != sequence)
                 return;
             // Determines whether plain text or rich text has been cut/copied.
             if (ClipboardMonitorInstance.ObservableFormats.Texts && IsDataText(dataObj))
             {
                 var (plainText, richText, dataType) = await GetTextContentAsync(dataObj);
+                if (_disposed || !Ready || !ClipboardMonitorInstance.MonitorClipboard || NativeClipboard.GetClipboardSequenceNumber() != sequence) return;
                 ClipboardMonitorInstance.ClipboardText = plainText;
                 ClipboardMonitorInstance.ClipboardRtfText = richText;
 
-                if (GetApplicationInfo())
+                if (!_disposed && Ready && ClipboardMonitorInstance.MonitorClipboard && NativeClipboard.GetClipboardSequenceNumber() == sequence)
                 {
                     ClipboardMonitorInstance.Invoke(
                         dataType == DataType.PlainText ? plainText : richText,
                         dataType,
-                        new SourceApplication(
-                            _executableHandle,
-                            _executableName,
-                            _executableTitle,
-                            _executablePath
-                        )
+                        source
                     );
                 }
             }
@@ -195,43 +192,36 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                 // that the copied content is of a complex object type since the file-drop
                 // format is able to capture more-than-just-file content in the clipboard.
                 // Therefore assign the content its rightful type.
-                if (await GetFilesContentAsync(dataObj) is string[] capturedFiles)
+                if (await GetFilesContentAsync(dataObj) is string[] { Length: > 0 } capturedFiles)
                 {
+                    if (_disposed || !Ready || !ClipboardMonitorInstance.MonitorClipboard || NativeClipboard.GetClipboardSequenceNumber() != sequence) return;
                     // Clear all existing files before update.
                     ClipboardMonitorInstance.ClipboardFiles.Clear();
                     ClipboardMonitorInstance.ClipboardFiles.AddRange(capturedFiles);
                     ClipboardMonitorInstance.ClipboardFile = capturedFiles[0];
 
-                    if (GetApplicationInfo())
+                    if (!_disposed && Ready && ClipboardMonitorInstance.MonitorClipboard && NativeClipboard.GetClipboardSequenceNumber() == sequence)
                     {
                         ClipboardMonitorInstance.Invoke(
                             capturedFiles,
                             DataType.Files,
-                            new SourceApplication(
-                                _executableHandle,
-                                _executableName,
-                                _executableTitle,
-                                _executablePath
-                            )
+                            source
                         );
                     }
                 }
                 else
                 {
                     ClipboardMonitorInstance.ClipboardObject = dataObj;
-                    ClipboardMonitorInstance.ClipboardText = await dataObj.GetTextAsync() ?? string.Empty;
+                    var text = await dataObj.GetTextAsync() ?? string.Empty;
+                    if (_disposed || !Ready || !ClipboardMonitorInstance.MonitorClipboard || NativeClipboard.GetClipboardSequenceNumber() != sequence) return;
+                    ClipboardMonitorInstance.ClipboardText = text;
 
-                    if (GetApplicationInfo())
+                    if (!_disposed && Ready && ClipboardMonitorInstance.MonitorClipboard && NativeClipboard.GetClipboardSequenceNumber() == sequence)
                     {
                         ClipboardMonitorInstance.Invoke(
                             dataObj,
                             DataType.Other,
-                            new SourceApplication(
-                                _executableHandle,
-                                _executableName,
-                                _executableTitle,
-                                _executablePath
-                            )
+                            source
                         );
                     }
                 }
@@ -239,17 +229,12 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
             // Determines whether an unknown object has been cut/copied.
             else if (ClipboardMonitorInstance.ObservableFormats.Others && (!IsDataFiles(dataObj)))
             {
-                if (GetApplicationInfo())
+                if (!_disposed && Ready && ClipboardMonitorInstance.MonitorClipboard && NativeClipboard.GetClipboardSequenceNumber() == sequence)
                 {
                     ClipboardMonitorInstance.Invoke(
                         dataObj,
                         DataType.Other,
-                        new SourceApplication(
-                            _executableHandle,
-                            _executableName,
-                            _executableTitle,
-                            _executablePath
-                        )
+                        source
                     );
                 }
             }

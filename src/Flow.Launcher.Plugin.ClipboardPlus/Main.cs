@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -71,7 +70,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
     private const int ScoreInterval = 10000;
 
     // Clipboard retry times
-    private const int ClipboardRetryTimes = 5;
+    private const int ClipboardRetryTimes = 8;
 
     // Retry interval
     private const int RetryInterval = 100;
@@ -632,7 +631,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                     AddSelectedCount = false,
                     Action = (c) =>
                     {
-                        CopyToClipboard(clipboardDataPair);
+                        _ = CopyToClipboard(clipboardDataPair);
                         return true;
                     }
                 }
@@ -653,7 +652,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                     AddSelectedCount = false,
                     Action = (c) =>
                     {
-                        CopyOriginallyToClipboard(clipboardDataPair);
+                        _ = CopyOriginallyToClipboard(clipboardDataPair);
                         return true;
                     }
                 });
@@ -671,7 +670,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                             AddSelectedCount = false,
                             Action = (c) =>
                             {
-                                CopyOriginallyToClipboard(clipboardDataPair);
+                                _ = CopyOriginallyToClipboard(clipboardDataPair);
                                 return true;
                             }
                         },
@@ -685,7 +684,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                             AddSelectedCount = false,
                             Action = (c) =>
                             {
-                                CopyAsPlainTextToClipboard(clipboardDataPair);
+                                _ = CopyAsPlainTextToClipboard(clipboardDataPair);
                                 return true;
                             }
                         }
@@ -705,7 +704,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                             AddSelectedCount = false,
                             Action = (c) =>
                             {
-                                CopyOriginallyToClipboard(clipboardDataPair);
+                                _ = CopyOriginallyToClipboard(clipboardDataPair);
                                 return true;
                             }
                         },
@@ -719,7 +718,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                             AddSelectedCount = false,
                             Action = (c) =>
                             {
-                                CopyImageFileToClipboard(clipboardDataPair);
+                                _ = CopyImageFileToClipboard(clipboardDataPair);
                                 return true;
                             }
                         },
@@ -738,7 +737,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                     AddSelectedCount = false,
                     Action = (c) =>
                     {
-                        CopyOriginallyToClipboard(clipboardDataPair);
+                        _ = CopyOriginallyToClipboard(clipboardDataPair);
                         return true;
                     }
                 });
@@ -758,7 +757,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         AddSelectedCount = false,
                         Action = (c) =>
                         {
-                            CopyFilePathToClipboard(clipboardDataPair, filePaths);
+                            _ = CopyFilePathToClipboard(clipboardDataPair, filePaths);
                             return true;
                         }
                     });
@@ -774,7 +773,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         AddSelectedCount = false,
                         Action = (c) =>
                         {
-                            CopyFileNamesToClipboard(clipboardDataPair, filePaths);
+                            _ = CopyFileNamesToClipboard(clipboardDataPair, filePaths);
                             return true;
                         }
                     });
@@ -792,7 +791,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                             AddSelectedCount = false,
                             Action = (c) =>
                             {
-                                CopyFileContentToClipboard(clipboardDataPair, existingFilePaths);
+                                _ = CopyFileContentToClipboard(clipboardDataPair, existingFilePaths);
                                 return true;
                             }
                         });
@@ -813,7 +812,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                                 AddSelectedCount = false,
                                 Action = (c) =>
                                 {
-                                    CopyBySortingNameToClipboard(clipboardDataPair, true);
+                                    _ = CopyBySortingNameToClipboard(clipboardDataPair, true);
                                     return true;
                                 }
                             },
@@ -827,7 +826,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                                 AddSelectedCount = false,
                                 Action = (c) =>
                                 {
-                                    CopyBySortingNameToClipboard(clipboardDataPair, false);
+                                    _ = CopyBySortingNameToClipboard(clipboardDataPair, false);
                                     return true;
                                 }
                             },
@@ -841,7 +840,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                                 AddSelectedCount = false,
                                 Action = (c) =>
                                 {
-                                    CopyFilePathsBySortingPathToClipboard(clipboardDataPair, true);
+                                    _ = CopyFilePathsBySortingPathToClipboard(clipboardDataPair, true);
                                     return true;
                                 }
                             },
@@ -855,7 +854,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                                 AddSelectedCount = false,
                                 Action = (c) =>
                                 {
-                                    CopyFilePathsBySortingPathToClipboard(clipboardDataPair, false);
+                                    _ = CopyFilePathsBySortingPathToClipboard(clipboardDataPair, false);
                                     return true;
                                 }
                             },
@@ -869,7 +868,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                                 AddSelectedCount = false,
                                 Action = (c) =>
                                 {
-                                    CopyFileNamesBySortingPathToClipboard(clipboardDataPair, true);
+                                    _ = CopyFileNamesBySortingPathToClipboard(clipboardDataPair, true);
                                     return true;
                                 }
                             },
@@ -883,7 +882,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                                 AddSelectedCount = false,
                                 Action = (c) =>
                                 {
-                                    CopyFileNamesBySortingPathToClipboard(clipboardDataPair, false);
+                                    _ = CopyFileNamesBySortingPathToClipboard(clipboardDataPair, false);
                                     return true;
                                 }
                             },
@@ -1741,39 +1740,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 PreviewPanel = clipboardDataPair.PreviewPanel,
                 Action = (c) =>
                 {
-                    switch (Settings.ClickAction)
-                    {
-                        case ClickAction.Copy:
-                            CopyToClipboard(clipboardDataPair);
-                            break;
-                        case ClickAction.CopyPaste:
-                            Context!.API.HideMainWindow();
-                            CopyToClipboard(clipboardDataPair);
-                            _ = WaitWindowHideAndSimulatePaste();
-                            break;
-                        case ClickAction.CopyDeleteList:
-                            CopyToClipboard(clipboardDataPair);
-                            _ = RemoveFromListAsync(clipboardDataPair, false);
-                            break;
-                        case ClickAction.CopyDeleteListDatabase:
-                            CopyToClipboard(clipboardDataPair);
-                            _ = RemoveFromListDatabaseAsync(clipboardDataPair, false);
-                            break;
-                        case ClickAction.CopyPasteDeleteList:
-                            Context!.API.HideMainWindow();
-                            CopyToClipboard(clipboardDataPair);
-                            _ = RemoveFromListAsync(clipboardDataPair, false);
-                            _ = WaitWindowHideAndSimulatePaste();
-                            break;
-                        case ClickAction.CopyPasteDeleteListDatabase:
-                            Context!.API.HideMainWindow();
-                            CopyToClipboard(clipboardDataPair);
-                            _ = RemoveFromListDatabaseAsync(clipboardDataPair, false);
-                            _ = WaitWindowHideAndSimulatePaste();
-                            break;
-                        default:
-                            break;
-                    }
+                    _ = ExecuteClickActionAsync(clipboardDataPair, Settings.ClickAction);
                     return true;
                 },
             };
@@ -1785,10 +1752,33 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         }
     }
 
+    private async Task ExecuteClickActionAsync(ClipboardDataPair pair, ClickAction action)
+    {
+        try
+        {
+            var paste = action is ClickAction.CopyPaste or ClickAction.CopyPasteDeleteList or ClickAction.CopyPasteDeleteListDatabase;
+            if (paste) Context!.API.HideMainWindow();
+            if (!await CopyToClipboard(pair)) return;
+
+            if (paste) await WaitWindowHideAndSimulatePaste();
+            if (action is ClickAction.CopyDeleteList or ClickAction.CopyPasteDeleteList)
+                await RemoveFromListAsync(pair, false);
+            else if (action is ClickAction.CopyDeleteListDatabase or ClickAction.CopyPasteDeleteListDatabase)
+                await RemoveFromListDatabaseAsync(pair, false);
+        }
+        catch (Exception e)
+        {
+            Context.LogExceptionWithoutNotification(ClassName, "Clipboard action failed", e);
+            Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
+                Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard_exception());
+        }
+    }
+
     private async Task WaitWindowHideAndSimulatePaste()
     {
-        while (Context!.API.IsMainWindowVisible())
+        for (var i = 0; Context!.API.IsMainWindowVisible(); i++)
         {
+            if (i >= 20) throw new TimeoutException("Launcher window did not close.");
             await Task.Delay(RetryInterval);
         }
         new InputSimulator().Keyboard.ModifiedKeyStroke(
@@ -1803,24 +1793,21 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
 
     #region Default Copy
 
-    private void CopyToClipboard(ClipboardDataPair clipboardDataPair)
+    private Task<bool> CopyToClipboard(ClipboardDataPair clipboardDataPair)
     {
         var clipboardData = clipboardDataPair.ClipboardData;
         var dataType = clipboardData.DataType;
         switch (dataType)
         {
             case DataType.PlainText:
-                CopyOriginallyToClipboard(clipboardDataPair);
-                break;
+                return CopyOriginallyToClipboard(clipboardDataPair);
             case DataType.RichText:
                 switch (Settings.DefaultRichTextCopyOption)
                 {
                     case DefaultRichTextCopyOption.Rtf:
-                        CopyOriginallyToClipboard(clipboardDataPair);
-                        break;
+                        return CopyOriginallyToClipboard(clipboardDataPair);
                     case DefaultRichTextCopyOption.Plain:
-                        CopyAsPlainTextToClipboard(clipboardDataPair);
-                        break;
+                        return CopyAsPlainTextToClipboard(clipboardDataPair);
                     default:
                         break;
                 }
@@ -1829,11 +1816,9 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 switch (Settings.DefaultImageCopyOption)
                 {
                     case DefaultImageCopyOption.Image:
-                        CopyOriginallyToClipboard(clipboardDataPair);
-                        break;
+                        return CopyOriginallyToClipboard(clipboardDataPair);
                     case DefaultImageCopyOption.File:
-                        CopyImageFileToClipboard(clipboardDataPair);
-                        break;
+                        return CopyImageFileToClipboard(clipboardDataPair);
                     default:
                         break;
                 }
@@ -1842,64 +1827,54 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 switch (Settings.DefaultFilesCopyOption)
                 {
                     case DefaultFilesCopyOption.Files:
-                        CopyOriginallyToClipboard(clipboardDataPair);
-                        break;
+                        return CopyOriginallyToClipboard(clipboardDataPair);
                     case DefaultFilesCopyOption.Path:
                         if (clipboardData.Data is string[] filePaths)
                         {
-                            CopyFilePathToClipboard(clipboardDataPair, filePaths);
+                            return CopyFilePathToClipboard(clipboardDataPair, filePaths);
                         }
                         else
                         {
-                            CopyOriginallyToClipboard(clipboardDataPair);
+                            return CopyOriginallyToClipboard(clipboardDataPair);
                         }
-                        break;
                     case DefaultFilesCopyOption.Content:
                         if (clipboardData.Data is string[] filePaths1)
                         {
                             var existingFilePaths = filePaths1.Where(FileUtils.Exists).ToArray();
                             if (filePaths1.Length == 1 && existingFilePaths.Length == 1)
                             {
-                                CopyFileContentToClipboard(clipboardDataPair, filePaths1);
+                                return CopyFileContentToClipboard(clipboardDataPair, filePaths1);
                             }
                             else
                             {
-                                CopyOriginallyToClipboard(clipboardDataPair);
+                                return CopyOriginallyToClipboard(clipboardDataPair);
                             }
                         }
                         else
                         {
-                            CopyOriginallyToClipboard(clipboardDataPair);
+                            return CopyOriginallyToClipboard(clipboardDataPair);
                         }
-                        break;
                     case DefaultFilesCopyOption.FileName:
                         if (clipboardData.Data is string[] filePaths2)
                         {
-                            CopyFileNamesToClipboard(clipboardDataPair, filePaths2);
+                            return CopyFileNamesToClipboard(clipboardDataPair, filePaths2);
                         }
                         else
                         {
-                            CopyOriginallyToClipboard(clipboardDataPair);
+                            return CopyOriginallyToClipboard(clipboardDataPair);
                         }
-                        break;
                     case DefaultFilesCopyOption.NameAsc:
-                        CopyBySortingNameToClipboard(clipboardDataPair, true);
-                        break;
+                        return CopyBySortingNameToClipboard(clipboardDataPair, true);
                     case DefaultFilesCopyOption.NameDesc:
-                        CopyBySortingNameToClipboard(clipboardDataPair, false);
-                        break;
+                        return CopyBySortingNameToClipboard(clipboardDataPair, false);
                     case DefaultFilesCopyOption.PathTextAsc:
-                        CopyFilePathsBySortingPathToClipboard(clipboardDataPair, true);
-                        break;
+                        return CopyFilePathsBySortingPathToClipboard(clipboardDataPair, true);
                     case DefaultFilesCopyOption.PathTextDesc:
-                        CopyFilePathsBySortingPathToClipboard(clipboardDataPair, false);
-                        break;
+                        return CopyFilePathsBySortingPathToClipboard(clipboardDataPair, false);
                     case DefaultFilesCopyOption.FileNameTextAsc:
-                        CopyFileNamesBySortingPathToClipboard(clipboardDataPair, true);
-                        break;
+                        return CopyFileNamesBySortingPathToClipboard(clipboardDataPair, true);
                     case DefaultFilesCopyOption.FileNameTextDesc:
-                        CopyFileNamesBySortingPathToClipboard(clipboardDataPair, false);
-                        break;
+                        return CopyFileNamesBySortingPathToClipboard(clipboardDataPair, false);
                     default:
                         break;
                 }
@@ -1907,13 +1882,14 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             default:
                 break;
         }
+        return Task.FromResult(false);
     }
 
     #endregion
 
     #region Original Format
 
-    private async void CopyOriginallyToClipboard(ClipboardDataPair clipboardDataPair)
+    private async Task<bool> CopyOriginallyToClipboard(ClipboardDataPair clipboardDataPair)
     {
         var clipboardData = clipboardDataPair.ClipboardData;
         var validObject = clipboardData.DataToValid();
@@ -1928,15 +1904,13 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         NativeClipboard.SetText((string)validObject);
                         break;
                     case DataType.RichText:
-                        Clipboard.SetText((string)validObject, TextDataFormat.Rtf);
+                        NativeClipboard.SetRichText((string)validObject, clipboardData.PlainTextToValid() ?? StringUtils.ConvertRtfToPlainText((string)validObject));
                         break;
                     case DataType.Image:
                         NativeClipboard.SetImage((BitmapSource)validObject);
                         break;
                     case DataType.Files:
-                        var paths = new StringCollection();
-                        paths.AddRange((string[])validObject);
-                        Clipboard.SetFileDropList(paths);
+                        NativeClipboard.SetFiles((string[])validObject);
                         break;
                     default:
                         break;
@@ -1950,6 +1924,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard() +
                         StringUtils.CompressString(clipboardData.GetText(CultureInfo, validObject as string[]), StringMaxLength));
                 }
+                return true;
             }
             else
             {
@@ -1977,19 +1952,20 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                     break;
             }
         }
+        return false;
     }
 
     #endregion
 
     #region Plain Text Format
 
-    private async void CopyAsPlainTextToClipboard(ClipboardDataPair clipboardDataPair)
+    private async Task<bool> CopyAsPlainTextToClipboard(ClipboardDataPair clipboardDataPair)
     {
         var clipboardData = clipboardDataPair.ClipboardData;
         var dataType = clipboardData.DataType;
         if (dataType != DataType.RichText)
         {
-            return;
+            return false;
         }
 
         var validObject = clipboardData.PlainTextToValid();
@@ -2007,6 +1983,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard() +
                         StringUtils.CompressString(clipboardData.GetText(CultureInfo), StringMaxLength));
                 }
+                return true;
             }
             else
             {
@@ -2020,19 +1997,20 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                     Localize.flowlauncher_plugin_clipboardplus_text_data_invalid());
         }
+        return false;
     }
 
     #endregion
 
     #region Image File Format
 
-    private async void CopyImageFileToClipboard(ClipboardDataPair clipboardDataPair)
+    private async Task<bool> CopyImageFileToClipboard(ClipboardDataPair clipboardDataPair)
     {
         var clipboardData = clipboardDataPair.ClipboardData;
         var dataType = clipboardData.DataType;
         if (dataType != DataType.Image)
         {
-            return;
+            return false;
         }
 
         var cachePath = string.Empty;
@@ -2049,7 +2027,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         {
             var exception = await RetryActionOnSTAThreadAsync(() =>
             {
-                Clipboard.SetFileDropList([cachePath]);
+                NativeClipboard.SetFiles([cachePath]);
             });
             if (exception == null)
             {
@@ -2059,6 +2037,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard() +
                         StringUtils.CompressString(clipboardData.GetText(CultureInfo), StringMaxLength));
                 }
+                return true;
             }
             else
             {
@@ -2072,29 +2051,28 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                 Localize.flowlauncher_plugin_clipboardplus_image_data_invalid());
         }
+        return false;
     }
 
     #endregion
 
     #region Files Sorted Format
 
-    private async void CopyBySortingNameToClipboard(ClipboardDataPair clipboardDataPair, bool ascend)
+    private async Task<bool> CopyBySortingNameToClipboard(ClipboardDataPair clipboardDataPair, bool ascend)
     {
         var clipboardData = clipboardDataPair.ClipboardData;
         var dataType = clipboardData.DataType;
         if (dataType != DataType.Files)
         {
-            return;
+            return false;
         }
 
         if (clipboardData.Data is string[] filePaths)
         {
             var sortedFilePaths = ascend ? SortAscending(filePaths) : SortDescending(filePaths);
-            var paths = new StringCollection();
-            paths.AddRange(sortedFilePaths);
             var exception = await RetryActionOnSTAThreadAsync(() =>
             {
-                Clipboard.SetFileDropList(paths);
+                NativeClipboard.SetFiles(sortedFilePaths);
             });
             if (exception == null)
             {
@@ -2104,6 +2082,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard() +
                         StringUtils.CompressString(clipboardData.GetText(CultureInfo, filePaths), StringMaxLength));
                 }
+                return true;
             }
             else
             {
@@ -2117,6 +2096,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                 Localize.flowlauncher_plugin_clipboardplus_text_data_invalid());
         }
+        return false;
     }
 
     private static string[] SortAscending(string[] strings)
@@ -2129,26 +2109,26 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         return [.. strings.OrderByDescending(path => path, new NaturalStringComparer())];
     }
 
-    private void CopyFileNamesBySortingPathToClipboard(ClipboardDataPair clipboardDataPair, bool ascend)
+    private Task<bool> CopyFileNamesBySortingPathToClipboard(ClipboardDataPair clipboardDataPair, bool ascend)
     {
         var clipboardData = clipboardDataPair.ClipboardData;
         if (clipboardData.DataType != DataType.Files)
         {
-            return;
+            return Task.FromResult(false);
         }
 
         if (clipboardData.Data is not string[] filePaths)
         {
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                 Localize.flowlauncher_plugin_clipboardplus_files_data_invalid());
-            return;
+            return Task.FromResult(false);
         }
 
         var sortedFilePaths = ascend ? SortAscending(filePaths) : SortDescending(filePaths);
-        CopyFileNamesToClipboard(clipboardDataPair, sortedFilePaths);
+        return CopyFileNamesToClipboard(clipboardDataPair, sortedFilePaths);
     }
 
-    private async void CopyFileNamesToClipboard(ClipboardDataPair _, string[] filePaths)
+    private async Task<bool> CopyFileNamesToClipboard(ClipboardDataPair _, string[] filePaths)
     {
         var fileNames = filePaths
             .Select(FileUtils.GetPathName);
@@ -2158,7 +2138,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         {
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                 Localize.flowlauncher_plugin_clipboardplus_files_data_invalid());
-            return;
+            return false;
         }
 
         var exception = await RetryActionOnSTAThreadAsync(() => NativeClipboard.SetText(text));
@@ -2170,6 +2150,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                     Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard() +
                     StringUtils.CompressString(text, StringMaxLength));
             }
+            return true;
         }
         else
         {
@@ -2177,25 +2158,26 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                 Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard_exception());
         }
+        return false;
     }
 
-    private void CopyFilePathsBySortingPathToClipboard(ClipboardDataPair clipboardDataPair, bool ascend)
+    private Task<bool> CopyFilePathsBySortingPathToClipboard(ClipboardDataPair clipboardDataPair, bool ascend)
     {
         var clipboardData = clipboardDataPair.ClipboardData;
         if (clipboardData.DataType != DataType.Files)
         {
-            return;
+            return Task.FromResult(false);
         }
 
         if (clipboardData.Data is not string[] filePaths)
         {
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                 Localize.flowlauncher_plugin_clipboardplus_files_data_invalid());
-            return;
+            return Task.FromResult(false);
         }
 
         var sortedFilePaths = ascend ? SortAscending(filePaths) : SortDescending(filePaths);
-        CopyFilePathToClipboard(clipboardDataPair, sortedFilePaths);
+        return CopyFilePathToClipboard(clipboardDataPair, sortedFilePaths);
     }
 
     public class NaturalStringComparer : IComparer<string>
@@ -2248,7 +2230,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
 
     #region Files Path Format
 
-    private async void CopyFilePathToClipboard(ClipboardDataPair clipboardDataPair, string[] filePaths)
+    private async Task<bool> CopyFilePathToClipboard(ClipboardDataPair clipboardDataPair, string[] filePaths)
     {
         var clipboardData = clipboardDataPair.ClipboardData;
         if (filePaths.Length > 0 && filePaths.All(FileUtils.Exists))
@@ -2266,6 +2248,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard() +
                         StringUtils.CompressString(clipboardData.GetText(CultureInfo, filePaths), StringMaxLength));
                 }
+                return true;
             }
             else
             {
@@ -2279,13 +2262,14 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                 Localize.flowlauncher_plugin_clipboardplus_text_data_invalid());
         }
+        return false;
     }
 
     #endregion
 
     #region File Content Format
 
-    private async void CopyFileContentToClipboard(ClipboardDataPair clipboardDataPair, string[] filePaths)
+    private async Task<bool> CopyFileContentToClipboard(ClipboardDataPair clipboardDataPair, string[] filePaths)
     {
         var clipboardData = clipboardDataPair.ClipboardData;
         var filePath = filePaths.FirstOrDefault();
@@ -2312,6 +2296,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         Localize.flowlauncher_plugin_clipboardplus_copy_to_clipboard() +
                         StringUtils.CompressString(clipboardData.GetText(CultureInfo, filePaths), StringMaxLength));
                 }
+                return true;
             }
             else
             {
@@ -2325,6 +2310,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             Context.ShowMsgError(Localize.flowlauncher_plugin_clipboardplus_fail(),
                 Localize.flowlauncher_plugin_clipboardplus_text_data_invalid());
         }
+        return false;
     }
 
     #endregion
@@ -2340,7 +2326,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             }
             catch (Exception e)
             {
-                if (i == ClipboardRetryTimes - 1 || e is System.ComponentModel.Win32Exception)
+                if (i == ClipboardRetryTimes - 1 || !NativeClipboard.IsBusy(e))
                 {
                     return e;
                 }
@@ -2437,15 +2423,6 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 ClearRecordsList();
                 RecordsLock.Dispose();
                 Context.LogDebug(ClassName, $"Disposed RecordsList");
-            }
-
-            try
-            {
-                await RetryActionOnSTAThreadAsync(Clipboard.Flush);
-            }
-            catch (Exception e)
-            {
-                Context.LogException(ClassName, "Flush clipboard failed", e);
             }
 
             GarbageCollect();

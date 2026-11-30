@@ -13,6 +13,7 @@ namespace Flow.Launcher.Plugin.ClipboardPlus.Core.Helpers;
 public static class NativeClipboard
 {
     private const uint UnicodeText = 13;
+    private const uint FileDrop = 15;
     private const uint Dib = 8;
     private const uint DibV5 = 17;
     private const uint Bitmap = 2;
@@ -40,6 +41,43 @@ public static class NativeClipboard
     internal static byte[] EncodeText(string text) => Encoding.Unicode.GetBytes(text + "\0");
 
     public static void SetText(string text) => SetFormats((UnicodeText, EncodeText(text)));
+
+    [DllImport("kernel32.dll")] private static extern uint GetACP();
+
+    internal static byte[] EncodeRtf(string rtf, Encoding encoding) => encoding.GetBytes(rtf + "\0");
+
+    public static void SetRichText(string rtf, string plainText)
+    {
+        var format = RegisterClipboardFormat("Rich Text Format");
+        if (format == 0) throw new Win32Exception();
+        // RTF uses Windows ANSI bytes for literal characters; Unicode escapes remain ASCII.
+        var encoding = CodePagesEncodingProvider.Instance.GetEncoding((int)GetACP()) ?? Encoding.Default;
+        SetFormats((format, EncodeRtf(rtf, encoding)), (UnicodeText, EncodeText(plainText)));
+    }
+
+    // DROPFILES is a 20-byte structure followed by a double-NUL-terminated UTF-16 list.
+    internal static byte[] EncodeFileDrop(string[] paths)
+    {
+        if (paths.Length == 0) throw new ArgumentException("File list is empty.");
+        foreach (var path in paths)
+            if (string.IsNullOrEmpty(path) || path.Contains('\0'))
+                throw new ArgumentException("Invalid file list.");
+        var names = Encoding.Unicode.GetBytes(string.Join("\0", paths) + "\0\0");
+        var data = new byte[checked(20 + names.Length)];
+        BinaryPrimitives.WriteUInt32LittleEndian(data, 20);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(16), 1); // fWide
+        names.CopyTo(data, 20);
+        return data;
+    }
+
+    public static void SetFiles(string[] paths)
+    {
+        var effect = RegisterClipboardFormat("Preferred DropEffect");
+        if (effect == 0) throw new Win32Exception();
+        var copyEffect = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(copyEffect, 1); // DROPEFFECT_COPY
+        SetFormats((FileDrop, EncodeFileDrop(paths)), (effect, copyEffect));
+    }
 
     public static void SetImage(BitmapSource image)
     {
@@ -116,7 +154,7 @@ public static class NativeClipboard
         return png == 0 ? null : ReadBytes(png);
     }
 
-    internal static byte[]? ReadDib() => ReadBytes(DibV5) ?? ReadBytes(Dib);
+    internal static byte[]? ReadDib(bool version5) => ReadBytes(version5 ? DibV5 : Dib);
 
     private static byte[]? ReadBytes(uint format)
     {
@@ -172,7 +210,7 @@ public static class NativeClipboard
         return bmp;
     }
 
-    internal static BitmapSource DecodePng(byte[] bytes)
+    internal static BitmapSource DecodeImage(byte[] bytes)
     {
         using var stream = new MemoryStream(bytes);
         var bitmap = new BitmapImage();
@@ -184,9 +222,11 @@ public static class NativeClipboard
         return bitmap;
     }
 
+    internal static bool IsBusy(Exception exception) => exception.HResult == CantOpen;
+
     // A failed read is retried only while the clipboard is still the same generation.
     internal static async Task<T?> ReadWithRetryAsync<T>(Func<Task<T?>> read, Func<uint> sequence,
-        uint expectedSequence, int attempts = 5, int delayMs = 40) where T : class
+        uint expectedSequence, int attempts = 10, int delayMs = 60) where T : class
     {
         for (var i = 0; i < attempts; i++)
         {
@@ -197,7 +237,7 @@ public static class NativeClipboard
                 if (sequence() != expectedSequence) return null;
                 if (result != null) return result;
             }
-            catch (COMException e) when (e.HResult == CantOpen) { }
+            catch (Exception e) when (IsBusy(e)) { }
             if (i + 1 < attempts) await Task.Delay(delayMs);
         }
         return null;

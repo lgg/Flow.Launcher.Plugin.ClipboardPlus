@@ -16,6 +16,41 @@ public class ClipboardContentionTests
     }
 
     [Fact]
+    public void EncodesFileDropWithWideHeaderAndDoubleTerminator()
+    {
+        var paths = new[] { @"C:\\synthetic\\one.txt", @"C:\\synthetic\\two.txt" };
+        var data = NativeClipboard.EncodeFileDrop(paths);
+        Assert.Equal(20u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data));
+        Assert.Equal(1u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(16)));
+        Assert.Equal(string.Join("\0", paths) + "\0\0", Encoding.Unicode.GetString(data[20..]));
+    }
+
+    [Fact]
+    public void RejectsEmptyFileDrop()
+    {
+        Assert.Throws<ArgumentException>(() => NativeClipboard.EncodeFileDrop(Array.Empty<string>()));
+    }
+
+    [Fact]
+    public void RtfEncodingPreservesEscapesAndTerminator()
+    {
+        const string rtf = @"{\rtf1\ansi Synthetic \u937?}";
+        Assert.Equal(Encoding.ASCII.GetBytes(rtf + "\0"), NativeClipboard.EncodeRtf(rtf, Encoding.ASCII));
+    }
+
+    [Fact]
+    public async Task NonContentionExceptionIsNotRetried()
+    {
+        int calls = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => NativeClipboard.ReadWithRetryAsync<string>(() =>
+        {
+            calls++;
+            throw new InvalidOperationException("Synthetic");
+        }, () => 7, 7, delayMs: 0));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void WrapsStandardPackedDibAsBmp()
     {
         var dib = new byte[44];
