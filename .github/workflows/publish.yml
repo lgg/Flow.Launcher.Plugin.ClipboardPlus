@@ -58,4 +58,5 @@ jobs:
           files: |
             output/Clipboard+*.zip
           tag_name: "v${{ steps.version.outputs.prop }}"
+          target_commitish: "${{ github.sha }}"
           generate_release_notes: true
