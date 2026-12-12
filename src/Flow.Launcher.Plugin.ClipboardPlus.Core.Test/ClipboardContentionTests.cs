@@ -417,4 +417,17 @@ public class ClipboardContentionTests
         Assert.False(await pending);
         Assert.False(session.TryUpdate(generation, () => throw new InvalidOperationException("Stale state update")));
     }
+
+    [Fact]
+    public async Task UnsupportedNativeRepresentationFallsBackWithoutRetryingNull()
+    {
+        int calls = 0;
+        var result = await NativeClipboard.ReadCaptureWithRetryAsync<string>(() =>
+        {
+            if (++calls == 1) throw new COMException("Synthetic contention", NativeClipboard.CantOpen);
+            return Task.FromResult<string?>(null);
+        }, () => true, () => true, ownsResult: true, delayMs: 0, retryOnNull: false);
+        Assert.Null(result);
+        Assert.Equal(2, calls);
+    }
 }

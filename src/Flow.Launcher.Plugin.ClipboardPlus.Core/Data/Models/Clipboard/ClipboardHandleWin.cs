@@ -29,6 +29,7 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
 
     private PluginInitContext? _context;
     private readonly SemaphoreSlim _captureGate = new(1, 1);
+    private readonly object _sourceGate = new();
 
     #endregion
 
@@ -92,8 +93,12 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
         try
         {
             if (!Active() || !Current()) return;
-            if (GetApplicationInfo() && monitor.IsPathExcluded(_executablePath)) return;
-            var source = new SourceApplication(_executableHandle, _executableName, _executableTitle, _executablePath);
+            SourceApplication source;
+            lock (_sourceGate)
+            {
+                if (GetApplicationInfo() && monitor.IsPathExcluded(_executablePath)) return;
+                source = new SourceApplication(_executableHandle, _executableName, _executableTitle, _executablePath);
+            }
 
             await _captureGate.WaitAsync();
             entered = true;
@@ -101,8 +106,8 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
             var formats = monitor.ObservableFormats;
             var hasNativeImage = formats.Images && NativeClipboard.HasImage();
 
-            Task<T?> Read<T>(Func<Task<T?>> read, bool owned = false) where T : class =>
-                NativeClipboard.ReadCaptureWithRetryAsync(read, Current, Active, owned);
+            Task<T?> Read<T>(Func<Task<T?>> read, bool owned = false, bool retryOnNull = true) where T : class =>
+                NativeClipboard.ReadCaptureWithRetryAsync(read, Current, Active, owned, retryOnNull: retryOnNull);
 
             async Task<DataPackageView?> GetView() =>
                 await Read(() => Task.FromResult<DataPackageView?>(Clipboard.GetContent()));
@@ -113,7 +118,7 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                 // A successfully copied native image is independent of later clipboard changes.
                 var image = await Read(() => Task.Run(() => NativeClipboard.ReadNativeImage(
                     code => _context?.LogWarn(ClassName, $"Native image decode failed (HRESULT 0x{code:X8}); trying next format."),
-                    readContext)), owned: true);
+                    readContext)), owned: true, retryOnNull: false);
 
                 if (image == null && Active() && Current())
                 {

@@ -211,6 +211,7 @@ public static class NativeClipboard
         private readonly Func<IntPtr> _owner;
         private readonly IntPtr _expectedOwner;
         private uint _expectedSequence;
+        private bool _invalid;
 
         internal ReadContext(uint sequence, IntPtr owner, Func<uint> currentSequence, Func<IntPtr> currentOwner)
         {
@@ -220,13 +221,17 @@ public static class NativeClipboard
             _owner = currentOwner;
         }
 
-        internal bool IsCurrent() => _expectedSequence != 0 &&
+        internal bool IsCurrent() => !_invalid && _expectedSequence != 0 &&
             _sequence() == _expectedSequence && _owner() == _expectedOwner;
 
         internal bool AdvanceAfterProtectedRead()
         {
             var sequence = _sequence();
-            if (sequence == 0 || _owner() != _expectedOwner) return false;
+            if (_invalid || sequence == 0 || _owner() != _expectedOwner)
+            {
+                _invalid = true;
+                return false;
+            }
             _expectedSequence = sequence;
             return true;
         }
@@ -275,6 +280,10 @@ public static class NativeClipboard
     // conversion semantics (including rich text and virtual storage items).
     internal static bool PrepareTextOrFiles(ReadContext context, bool text, bool rich)
     {
+        var rtf = rich ? RegisterClipboardFormat("Rich Text Format") : 0;
+        var hasNative = text ? IsClipboardFormatAvailable(UnicodeText) || IsClipboardFormatAvailable(1) ||
+            IsClipboardFormatAvailable(7) || (rtf != 0 && IsClipboardFormatAvailable(rtf)) : IsClipboardFormatAvailable(FileDrop);
+        if (!hasNative) return context.IsCurrent();
         if (!OpenClipboard(IntPtr.Zero)) throw new COMException("Clipboard is busy.", CantOpen);
         try
         {
@@ -288,7 +297,6 @@ public static class NativeClipboard
                 }
                 if (rich)
                 {
-                    var rtf = RegisterClipboardFormat("Rich Text Format");
                     if (rtf != 0 && IsClipboardFormatAvailable(rtf)) _ = GetClipboardData(rtf);
                 }
             }
@@ -408,7 +416,7 @@ public static class NativeClipboard
 
     internal static async Task<T?> ReadCaptureWithRetryAsync<T>(Func<Task<T?>> read,
         Func<bool> isCurrent, Func<bool> isActive, bool ownsResult = false,
-        int attempts = 10, int delayMs = 60) where T : class
+        int attempts = 10, int delayMs = 60, bool retryOnNull = true) where T : class
     {
         if (attempts <= 0) throw new ArgumentOutOfRangeException(nameof(attempts));
         if (delayMs < 0) throw new ArgumentOutOfRangeException(nameof(delayMs));
@@ -420,6 +428,7 @@ public static class NativeClipboard
                 var result = await read();
                 if (!isActive()) return null;
                 if (result != null && (ownsResult || isCurrent())) return result;
+                if (result == null && !retryOnNull) return null;
             }
             catch (Exception e) when (IsBusy(e)) { }
             if (!isActive() || !isCurrent()) return null;
