@@ -26,4 +26,11 @@ The regression suite uses synthetic byte arrays, bitmap pixels and injected clip
 - [ ] Stop PasteBar and repeat basic text and image tests to check standalone behavior.
 - [ ] Restart Flow Launcher with persistence enabled; check that synthetic saved images restore normally.
 
-If clipboard access is genuinely unavailable throughout all retry attempts, one error notification is expected. Check sanitized error codes and stages only. Clipboard sequence checks deliberately abandon a stale read rather than attribute newer data to an earlier event. The Windows clipboard remains a shared exclusive resource; the patch cannot force another application to release its lock.
+If clipboard access is genuinely unavailable throughout all retry attempts, one error notification is expected. Check sanitized error codes and stages only. Protected native reads can advance their expected sequence during delayed rendering. Independently managed WinRT/WPF reads reject ambiguous changes rather than attribute newer data to an earlier event. Monitoring session admission invalidates pending captures across Pause/Resume and Stop/Start. The Windows clipboard remains a shared exclusive resource; the patch cannot force another application to release its lock.
+
+## Review #84 additional validation
+
+- [ ] In an isolated interactive Windows session, use a synthetic clipboard owner that registers a delayed PNG, Unicode text, RTF and HDROP and supplies each format on WM_RENDERFORMAT. Confirm successful capture and no duplicate on a later update. Do not run this against the user's active clipboard.
+- [ ] Copy two different items rapidly from the same owner. Confirm the later data is never attributed to the old capture.
+- [ ] Pause then resume while capture is waiting for the clipboard or for the history lock. Confirm no previous-session entry or cache file is produced. Already admitted records may finish persistence.
+- [ ] Compare search responsiveness with a large delayed image and verify clean exit. Native API rendering is not cancellable; invalidated results must be ignored.

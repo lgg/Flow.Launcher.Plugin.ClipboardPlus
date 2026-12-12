@@ -14,9 +14,16 @@ public class ClipboardChangedEventArgs : EventArgs
         object? content,
         DataType dataType,
         SourceApplication source
-    )
+    ) : this(content, dataType, source, null, null, null)
+    { }
+
+    public ClipboardChangedEventArgs(object? content, DataType dataType, SourceApplication source,
+        long? monitoringGeneration, string? plainText, string? richText)
     {
-        Content = content;
+        MonitoringGeneration = monitoringGeneration;
+        PlainText = plainText;
+        RichText = richText;
+        Content = content is string[] files ? (string[])files.Clone() : content;
         DataType = dataType;
 
         SourceApplication = new SourceApplication(
@@ -38,6 +45,10 @@ public class ClipboardChangedEventArgs : EventArgs
     /// Gets the currently copied clipboard content-type.
     /// </summary>
     public DataType DataType { get; }
+
+    public long? MonitoringGeneration { get; }
+    public string? PlainText { get; }
+    public string? RichText { get; }
 
     /// <summary>
     /// Gets the application from where the

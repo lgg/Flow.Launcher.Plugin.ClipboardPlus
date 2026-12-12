@@ -24,9 +24,9 @@ public class ClipboardMonitorWin : IClipboardMonitor
     private ObservableDataFormats _observableFormats = new();
     private readonly List<string> _excludedPaths = [];
 
-    private bool _monitorClipboard;
+    private readonly MonitoringSession _session = new();
+    private readonly object _lifecycleGate = new();
     private bool _observeLastEntry;
-    private bool _startMonitoring;
 
     #endregion
 
@@ -36,8 +36,8 @@ public class ClipboardMonitorWin : IClipboardMonitor
 
     public bool MonitorClipboard
     {
-        get => _monitorClipboard;
-        set => _monitorClipboard = value;
+        get => _session.Enabled;
+        set => _session.Enabled = value;
     }
 
     public bool ObserveLastEntry
@@ -92,10 +92,11 @@ public class ClipboardMonitorWin : IClipboardMonitor
     /// </summary>
     public void StartMonitoring()
     {
-        if (!_startMonitoring)
+        lock (_lifecycleGate)
         {
-            _clipboardHandle.StartMonitoring();
-            _startMonitoring = true;
+            if (!_session.Start()) return;
+            try { _clipboardHandle.StartMonitoring(); }
+            catch { _session.Stop(); throw; }
         }
     }
 
@@ -107,7 +108,7 @@ public class ClipboardMonitorWin : IClipboardMonitor
         if (MonitorClipboard)
         {
             MonitorClipboard = false;
-            _context.LogDebug(ClassName, "Clipboard monitoring paused.");
+            _context?.LogDebug(ClassName, "Clipboard monitoring paused.");
         }
     }
 
@@ -119,7 +120,7 @@ public class ClipboardMonitorWin : IClipboardMonitor
         if (!MonitorClipboard)
         {
             MonitorClipboard = true;
-            _context.LogDebug(ClassName, "Clipboard monitoring resumed.");
+            _context?.LogDebug(ClassName, "Clipboard monitoring resumed.");
         }
     }
 
@@ -129,11 +130,11 @@ public class ClipboardMonitorWin : IClipboardMonitor
     /// </summary>
     public void StopMonitoring()
     {
-        if (_startMonitoring)
+        lock (_lifecycleGate)
         {
+            if (!_session.Stop()) return;
             _clipboardHandle.StopMonitoring();
-            _startMonitoring = false;
-            _context.LogDebug(ClassName, "Clipboard monitoring stopped.");
+            _context?.LogDebug(ClassName, "Clipboard monitoring stopped.");
         }
     }
 
@@ -206,9 +207,42 @@ public class ClipboardMonitorWin : IClipboardMonitor
         StartMonitoring();
     }
 
-    internal void Invoke(object? content, DataType type, SourceApplication source)
+    internal bool TryGetGeneration(out long generation) => _session.TryGetGeneration(out generation);
+    internal bool IsGenerationCurrent(long generation) => _session.IsCurrent(generation);
+    public bool TryAdmit(long generation) => _session.TryAdmit(generation);
+
+    internal void TryPublish(long generation, object? content, DataType type, SourceApplication source,
+        string plainText = "", string richText = "")
     {
-        ClipboardChanged?.Invoke(this, new ClipboardChangedEventArgs(content, type, source));
+        var args = new ClipboardChangedEventArgs(content, type, source, generation, plainText, richText);
+        if (!_session.TryUpdate(generation, () =>
+        {
+            switch (type)
+            {
+                case DataType.Image:
+                    ClipboardImage = (BitmapSource?)content;
+                    break;
+                case DataType.PlainText:
+                case DataType.RichText:
+                    ClipboardText = plainText;
+                    ClipboardRtfText = richText;
+                    break;
+                case DataType.Files:
+                    if (content is string[] files && files.Length > 0)
+                    {
+                        ClipboardFiles.Clear();
+                        ClipboardFiles.AddRange(files);
+                        ClipboardFile = files[0];
+                    }
+                    break;
+                case DataType.Other:
+                    ClipboardObject = content;
+                    ClipboardText = plainText;
+                    break;
+            }
+        })) return;
+        // Never invoke a subscriber while holding the session lock.
+        ClipboardChanged?.Invoke(this, args);
     }
 
     internal bool IsPathExcluded(string path)
@@ -246,33 +280,20 @@ public class ClipboardMonitorWin : IClipboardMonitor
 
     #region IDisposable
 
-    private bool _disposed;
-
-    /// <summary>
-    /// Disposes of the clipboard-monitoring resources.
-    /// </summary>
     public void Dispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
         Dispose(true);
         GC.SuppressFinalize(this);
     }
 
-    // <summary>
-    /// Disposes all the resources associated with this component.
-    /// </summary>
     protected virtual void Dispose(bool disposing)
     {
-        if (disposing)
+        if (!disposing) return;
+        lock (_lifecycleGate)
         {
+            if (!_session.Dispose()) return;
             _clipboardHandle.Dispose();
-            _clipboardHandle = null!;
-            _observableFormats = null!;
             CleanClipboard();
-            _disposed = true;
         }
     }
 

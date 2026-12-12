@@ -1078,13 +1078,17 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         }
 
         // Capture event-specific text before awaiting the shared record lock.
-        var clipboardText = clipboardMonitor.ClipboardText;
-        var clipboardRtfText = clipboardMonitor.ClipboardRtfText;
+        var clipboardText = e.PlainText ?? clipboardMonitor.ClipboardText;
+        var clipboardRtfText = e.RichText ?? clipboardMonitor.ClipboardRtfText;
         var capturedAt = DateTime.Now;
         await RecordsLock.WaitAsync();
         try
         {
             if (_disposed) return;
+            // Admission precedes any cache/database side effects. Work admitted
+            // before Pause may finish, but a pending previous session cannot.
+            if (clipboardMonitor is ClipboardMonitorWin win &&
+                (e.MonitoringGeneration is not long generation || !win.TryAdmit(generation))) return;
             // get clipboard data
             var clipboardData = GetClipboardDataItem(e.Content, e.DataType, StringUtils.GetGuid(), capturedAt, e.SourceApplication, clipboardText, clipboardRtfText, out var encodedImage);
 

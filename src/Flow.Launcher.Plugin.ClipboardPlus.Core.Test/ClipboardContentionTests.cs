@@ -313,4 +313,108 @@ public class ClipboardContentionTests
         Assert.Null(result);
         Assert.Equal(3, calls);
     }
+
+    [Fact]
+    public void ProtectedMaterializationAdvancesExpectedSequence()
+    {
+        uint sequence = 7;
+        var owner = new IntPtr(1);
+        var context = new NativeClipboard.ReadContext(sequence, owner, () => sequence, () => owner);
+        Assert.True(context.IsCurrent());
+        sequence = 8;
+        Assert.False(context.IsCurrent());
+        Assert.True(context.AdvanceAfterProtectedRead());
+        Assert.True(context.IsCurrent());
+        sequence = 9;
+        Assert.False(context.IsCurrent());
+    }
+
+    [Fact]
+    public void ProtectedReadCannotAdoptAnotherOwnerOrUnavailableSequence()
+    {
+        uint sequence = 7;
+        var owner = new IntPtr(1);
+        var context = new NativeClipboard.ReadContext(sequence, owner, () => sequence, () => owner);
+        owner = new IntPtr(2);
+        Assert.False(context.IsCurrent());
+        Assert.False(context.AdvanceAfterProtectedRead());
+        owner = new IntPtr(1);
+        sequence = 0;
+        Assert.False(context.AdvanceAfterProtectedRead());
+        Assert.False(context.IsCurrent());
+    }
+
+    [Fact]
+    public async Task OwnedNativeSnapshotSurvivesLaterCopyButNotSessionChange()
+    {
+        var current = true;
+        var active = true;
+        var result = await NativeClipboard.ReadCaptureWithRetryAsync<string>(() =>
+        {
+            current = false;
+            return Task.FromResult<string?>("owned");
+        }, () => current, () => active, ownsResult: true, delayMs: 0);
+        Assert.Equal("owned", result);
+        current = true;
+        result = await NativeClipboard.ReadCaptureWithRetryAsync<string>(() =>
+        {
+            active = false;
+            return Task.FromResult<string?>("owned");
+        }, () => current, () => active, ownsResult: true, delayMs: 0);
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task AmbiguousUnlockedReadIsNotAdopted()
+    {
+        var current = true;
+        var result = await NativeClipboard.ReadCaptureWithRetryAsync<string>(() =>
+        {
+            current = false;
+            return Task.FromResult<string?>("ambiguous");
+        }, () => current, () => true, delayMs: 0);
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public void MonitoringGenerationInvalidatesPauseResumeAndStopStart()
+    {
+        var session = new Flow.Launcher.Plugin.ClipboardPlus.Core.Data.Models.MonitoringSession();
+        session.Enabled = true;
+        Assert.True(session.Start());
+        Assert.True(session.TryGetGeneration(out var first));
+        session.Enabled = false;
+        session.Enabled = true;
+        Assert.False(session.TryAdmit(first));
+        Assert.True(session.TryGetGeneration(out var second));
+        Assert.False(session.Start());
+        Assert.True(session.TryAdmit(second));
+        Assert.True(session.Stop());
+        Assert.True(session.Start());
+        Assert.False(session.TryAdmit(second));
+        Assert.True(session.TryGetGeneration(out var third));
+        Assert.True(session.Dispose());
+        Assert.False(session.TryAdmit(third));
+        Assert.False(session.Start());
+    }
+
+    [Fact]
+    public async Task PendingHistoryAdmissionCannotCrossPauseResume()
+    {
+        var session = new Flow.Launcher.Plugin.ClipboardPlus.Core.Data.Models.MonitoringSession();
+        session.Enabled = true;
+        session.Start();
+        Assert.True(session.TryGetGeneration(out var generation));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = Task.Run(async () =>
+        {
+            await release.Task;
+            return session.TryAdmit(generation);
+        });
+        session.Enabled = false;
+        session.Enabled = true;
+        release.SetResult();
+        Assert.False(await pending);
+        Assert.False(session.TryUpdate(generation, () => throw new InvalidOperationException("Stale state update")));
+    }
 }

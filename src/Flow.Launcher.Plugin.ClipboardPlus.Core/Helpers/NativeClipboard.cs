@@ -29,6 +29,7 @@ public static class NativeClipboard
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetClipboardData(uint format, IntPtr memory);
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr GetClipboardData(uint format);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] private static extern IntPtr GetClipboardOwner();
     [DllImport("user32.dll")] private static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern uint RegisterClipboardFormat(string format);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -202,22 +203,57 @@ public static class NativeClipboard
             IsClipboardFormatAvailable(Bitmap);
     }
 
-    // Copy bytes while open; decode only after releasing the clipboard.
-    internal static byte[]? ReadPng()
+    // A sequence is a change detector, not a copy-operation ID. Only advance it
+    // while holding the clipboard, where a delayed renderer can supply data.
+    internal sealed class ReadContext
     {
-        var png = RegisterClipboardFormat("PNG");
-        return png == 0 ? null : ReadBytes(png);
+        private readonly Func<uint> _sequence;
+        private readonly Func<IntPtr> _owner;
+        private readonly IntPtr _expectedOwner;
+        private uint _expectedSequence;
+
+        internal ReadContext(uint sequence, IntPtr owner, Func<uint> currentSequence, Func<IntPtr> currentOwner)
+        {
+            _expectedSequence = sequence;
+            _expectedOwner = owner;
+            _sequence = currentSequence;
+            _owner = currentOwner;
+        }
+
+        internal bool IsCurrent() => _expectedSequence != 0 &&
+            _sequence() == _expectedSequence && _owner() == _expectedOwner;
+
+        internal bool AdvanceAfterProtectedRead()
+        {
+            var sequence = _sequence();
+            if (sequence == 0 || _owner() != _expectedOwner) return false;
+            _expectedSequence = sequence;
+            return true;
+        }
     }
 
-    internal static byte[]? ReadDib(bool version5) => ReadBytes(version5 ? DibV5 : Dib);
+    internal static ReadContext CreateReadContext() =>
+        new(GetClipboardSequenceNumber(), GetClipboardOwner(), GetClipboardSequenceNumber, GetClipboardOwner);
 
-    private static byte[]? ReadBytes(uint format)
+    // Copy bytes while open; decode only after releasing the clipboard.
+    internal static byte[]? ReadPng(ReadContext? context = null)
+    {
+        var png = RegisterClipboardFormat("PNG");
+        return png == 0 ? null : ReadBytes(png, context);
+    }
+
+    internal static byte[]? ReadDib(bool version5, ReadContext? context = null) =>
+        ReadBytes(version5 ? DibV5 : Dib, context);
+
+    private static byte[]? ReadBytes(uint format, ReadContext? context)
     {
         if (!IsClipboardFormatAvailable(format)) return null;
         if (!OpenClipboard(IntPtr.Zero)) throw new COMException("Clipboard is busy.", CantOpen);
         try
         {
+            if (context != null && !context.IsCurrent()) return null;
             var memory = GetClipboardData(format);
+            if (context != null && !context.AdvanceAfterProtectedRead()) return null;
             if (memory == IntPtr.Zero) return null;
             var size = GlobalSize(memory).ToUInt64();
             if (size == 0 || size > int.MaxValue) return null;
@@ -230,6 +266,35 @@ public static class NativeClipboard
                 return bytes;
             }
             finally { GlobalUnlock(memory); }
+        }
+        finally { CloseClipboard(); }
+    }
+
+    // Materialize known formats before using WinRT, without parsing their payloads
+    // or holding OpenClipboard across WinRT/OLE calls. WinRT retains its existing
+    // conversion semantics (including rich text and virtual storage items).
+    internal static bool PrepareTextOrFiles(ReadContext context, bool text, bool rich)
+    {
+        if (!OpenClipboard(IntPtr.Zero)) throw new COMException("Clipboard is busy.", CantOpen);
+        try
+        {
+            if (!context.IsCurrent()) return false;
+            if (text)
+            {
+                foreach (var format in new uint[] { UnicodeText, 1, 7 })
+                {
+                    if (!IsClipboardFormatAvailable(format)) continue;
+                    if (GetClipboardData(format) != IntPtr.Zero) break;
+                }
+                if (rich)
+                {
+                    var rtf = RegisterClipboardFormat("Rich Text Format");
+                    if (rtf != 0 && IsClipboardFormatAvailable(rtf)) _ = GetClipboardData(rtf);
+                }
+            }
+            else if (IsClipboardFormatAvailable(FileDrop))
+                _ = GetClipboardData(FileDrop);
+            return context.AdvanceAfterProtectedRead();
         }
         finally { CloseClipboard(); }
     }
@@ -319,36 +384,45 @@ public static class NativeClipboard
         }
     }
 
-    internal static BitmapSource? ReadNativeImage(Action<int>? onDecodeError = null)
+    internal static BitmapSource? ReadNativeImage(Action<int>? onDecodeError = null, ReadContext? context = null)
     {
-        var png = ReadPng();
+        var png = ReadPng(context);
         if (png != null && TryDecodeImage(png, false, onDecodeError) is BitmapSource image)
             return image;
         foreach (var version5 in new[] { true, false })
         {
-            var dib = ReadDib(version5);
+            if (context != null && !context.IsCurrent()) return null;
+            var dib = ReadDib(version5, context);
             if (dib != null && TryDecodeImage(dib, true, onDecodeError) is BitmapSource bitmap)
                 return bitmap;
         }
         return null;
     }
 
-    // A failed read is retried only while the clipboard is still the same generation.
-    internal static async Task<T?> ReadWithRetryAsync<T>(Func<Task<T?>> read, Func<uint> sequence,
-        uint expectedSequence, int attempts = 10, int delayMs = 60) where T : class
+    // Only owned native data can survive a sequence change after capture. WinRT
+    // and WPF must validate both sides of their independently managed read.
+    internal static Task<T?> ReadWithRetryAsync<T>(Func<Task<T?>> read, Func<uint> sequence,
+        uint expectedSequence, int attempts = 10, int delayMs = 60) where T : class =>
+        ReadCaptureWithRetryAsync(read, () => sequence() == expectedSequence,
+            () => true, false, attempts, delayMs);
+
+    internal static async Task<T?> ReadCaptureWithRetryAsync<T>(Func<Task<T?>> read,
+        Func<bool> isCurrent, Func<bool> isActive, bool ownsResult = false,
+        int attempts = 10, int delayMs = 60) where T : class
     {
         if (attempts <= 0) throw new ArgumentOutOfRangeException(nameof(attempts));
+        if (delayMs < 0) throw new ArgumentOutOfRangeException(nameof(delayMs));
         for (var i = 0; i < attempts; i++)
         {
-            if (sequence() != expectedSequence) return null;
+            if (!isActive() || !isCurrent()) return null;
             try
             {
                 var result = await read();
-                if (sequence() != expectedSequence) return null;
-                if (result != null) return result;
+                if (!isActive()) return null;
+                if (result != null && (ownsResult || isCurrent())) return result;
             }
             catch (Exception e) when (IsBusy(e)) { }
-            if (sequence() != expectedSequence) return null;
+            if (!isActive() || !isCurrent()) return null;
             if (i + 1 < attempts) await Task.Delay(delayMs);
         }
         return null;
