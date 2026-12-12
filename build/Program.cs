@@ -90,6 +90,8 @@ public class PublishTask : FrostingTask<BuildContext>
             new DotNetPublishSettings
             {
                 OutputDirectory = srcDir,
+                NoBuild = context.Argument("verified-build", false),
+                NoRestore = context.Argument("verified-build", false),
                 Configuration = context.DotNetBuildConfig,
                 Framework = BuildContext.DeployFramework,
                 Verbosity = DotNetVerbosity.Minimal,
@@ -240,3 +242,15 @@ public sealed class CleanTask : FrostingTask<BuildContext>
 [IsDependentOn(typeof(BuildTask))]
 [IsDependentOn(typeof(PublishTask))]
 public class DefaultTask : FrostingTask { }
+
+// Release-only entry point: package the binaries from the successful solution build.
+[TaskName("PackVerified")]
+public sealed class PackVerifiedTask : FrostingTask<BuildContext>
+{
+    public override void Run(BuildContext context)
+    {
+        if (!context.Argument("verified-build", false))
+            throw new InvalidOperationException("PackVerified requires --verified-build=true after build and tests.");
+        new PublishTask().Run(context);
+    }
+}

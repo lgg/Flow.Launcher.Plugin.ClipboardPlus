@@ -3,59 +3,90 @@ name: publish
 on:
   workflow_dispatch:
   push:
-    tags:
-      - '*'
+    branches:
+      - release/3.1.6
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clipboardplus-release-3.1.6
+  cancel-in-progress: false
 
 jobs:
-
   build:
-
+    if: github.repository == 'lgg/Flow.Launcher.Plugin.ClipboardPlus' && github.ref == 'refs/heads/release/3.1.6'
+    runs-on: windows-latest
     permissions:
       contents: write
-    
-    runs-on: windows-latest
-
     env:
+      Solution_Path: Flow.Launcher.Plugin.ClipboardPlus.sln
       Project_Path: build\Build.csproj
-
     steps:
-
-      # Checkout codes
       - name: Checkout
         uses: actions/checkout@v7
 
-      # Install the .NET Core workload
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            9.0.x
+          dotnet-version: 9.0.x
 
-      # Restore dependencies
-      - name: Restore dependencies
-        run: dotnet restore ${{ env.Project_Path }}
+      - name: Restore solution
+        run: dotnet restore $ENV:Solution_Path
 
-      # Build the project
-      - name: Build
-        run: dotnet build ${{ env.Project_Path }} --configuration Release --no-restore
+      - name: Build solution once
+        run: dotnet build $ENV:Solution_Path --configuration Release --no-restore
 
-      # Run the build task
-      - name: Run build task
-        run: dotnet run --project ${{ env.Project_Path }}
+      - name: Run all unit tests
+        run: dotnet test $ENV:Solution_Path --configuration Release --no-build --no-restore --logger trx
 
-      # Get package version
-      - name: Get Package Version
-        id: version
-        uses: notiz-dev/github-action-json-property@release
-        with: 
-          path: "src/Flow.Launcher.Plugin.ClipboardPlus/plugin.json"
-          prop_path: "Version"
+      - name: Package verified binaries
+        run: dotnet run --project $ENV:Project_Path --configuration Release --no-build --no-restore -- --target=PackVerified --verified-build=true
 
-      # Publish to GitHub releases
-      - name: Publish
+      - name: Validate release ZIP
+        shell: pwsh
+        run: |
+          $version = '3.1.6'
+          $zip = "output/Clipboard+-$version.zip"
+          if (!(Test-Path -LiteralPath $zip)) { throw "Missing $zip" }
+          $dir = Join-Path $env:RUNNER_TEMP 'clipboardplus-release-check'
+          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $manifest = Get-Content -LiteralPath (Join-Path $dir 'plugin.json') -Raw | ConvertFrom-Json
+          if ($manifest.Version -ne $version) { throw 'Incorrect plugin version' }
+          foreach ($dll in @($manifest.ExecuteFileName, 'Flow.Launcher.Plugin.ClipboardPlus.Core.dll', 'Flow.Launcher.Plugin.ClipboardPlus.Panels.dll')) {
+            $dllPath = Join-Path $dir $dll
+            if (!(Test-Path -LiteralPath $dllPath)) { throw "Missing $dll" }
+            $assemblyVersion = [System.Reflection.AssemblyName]::GetAssemblyName($dllPath).Version.ToString()
+            if ($assemblyVersion -ne "$version.0") { throw "Incorrect version $assemblyVersion for $dll" }
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $dir 'e_sqlite3.dll'))) { throw 'Missing native SQLite runtime' }
+          Get-FileHash -LiteralPath $zip -Algorithm SHA256
+
+      - name: Upload tested package
+        uses: actions/upload-artifact@v7
+        with:
+          name: ClipboardPlus-3.1.6
+          path: output/Clipboard+-3.1.6.zip
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Publish fork release
         uses: softprops/action-gh-release@v3
         with:
-          files: |
-            output/Clipboard+*.zip
-          tag_name: "v${{ steps.version.outputs.prop }}"
-          generate_release_notes: true
+          files: output/Clipboard+-3.1.6.zip
+          fail_on_unmatched_files: true
+          tag_name: v3.1.6
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          make_latest: true
+          name: Clipboard+ 3.1.6
+          body: |
+            Fork-only validation build for upstream PR #84.
+            - Preserve native clipboard data across delayed rendering while rejecting stale unlocked reads.
+            - Invalidate pending captures across monitoring sessions.
+            - Preserve existing PasteBar compatibility fixes.
+            - Built and unit-tested before packaging.
+            Manual interoperability and isolated WM_RENDERFORMAT validation are still required.
+            Upstream master and PR remain unchanged pending manual testing.
