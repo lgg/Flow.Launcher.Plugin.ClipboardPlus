@@ -63,6 +63,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
     // Record list lock
     private readonly SemaphoreSlim RecordsLock = new(1, 1);
     private readonly SemaphoreSlim CopyActionLock = new(1, 1);
+    private readonly HistoryRefreshState<Query> _historyRefresh = new();
 
     // Score interval
     // Note: Get scores of the items further apart to make sure the ranking seqence of items is correct.
@@ -143,9 +144,18 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
 
     public async Task<List<Result>> QueryAsync(Query query, CancellationToken token)
     {
+        // Only a bare action-keyword query may be refreshed automatically.
+        // The host cancels this token when a different query supersedes it.
+        var bare = !string.IsNullOrEmpty(query.ActionKeyword) &&
+            string.IsNullOrWhiteSpace(query.Search) && query.FirstSearch != Settings.ClearKeyword;
+        var ticket = _historyRefresh.Remember(bare ? query : null, token);
         try
         {
-            return await Task.Run(() => Query(query, token), token);
+            var results = await Task.Run(() => QueryCore(query, token, true), token);
+            token.ThrowIfCancellationRequested();
+            _historyRefresh.CompleteInitial(ticket);
+            QueueHistoryRefresh();
+            return results;
         }
         catch (OperationCanceledException)
         {
@@ -154,7 +164,9 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         return EmptyResults;
     }
 
-    public async Task<List<Result>> Query(Query query, CancellationToken token)
+    public Task<List<Result>> Query(Query query, CancellationToken token) => QueryCore(query, token, true);
+
+    private async Task<List<Result>> QueryCore(Query query, CancellationToken token, bool publishIntermediate)
     {
         var results = new List<Result>();
         if (query.FirstSearch == Settings.ClearKeyword)
@@ -441,11 +453,13 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
 
                 // update results
                 token.ThrowIfCancellationRequested();
-                ResultsUpdated?.Invoke(this, new ResultUpdatedEventArgs
-                {
-                    Results = results,
-                    Query = query
-                });
+                if (publishIntermediate)
+                    ResultsUpdated?.Invoke(this, new ResultUpdatedEventArgs
+                    {
+                        Results = results,
+                        Query = query,
+                        Token = token
+                    });
             }
 
             Context.LogDebug(ClassName, $"Wait for record lock");
@@ -594,6 +608,11 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             }
             Context.LogInfo(ClassName, $"Init {Settings.ExcludedApps.Count} excluded apps successfully");
         }
+
+        // Flow Launcher retains query results when its window is hidden.
+        // Do not change the text or force the host out of context/history menus.
+        context.API.VisibilityChanged += OnLauncherVisibilityChanged;
+        _historyRefresh.SetVisible(context.API.IsMainWindowVisible());
     }
 
     #endregion
@@ -1043,6 +1062,46 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
 
     public event ResultUpdatedEventHandler? ResultsUpdated;
 
+    private void OnLauncherVisibilityChanged(object sender, VisibilityChangedEventArgs e)
+    {
+        _historyRefresh.SetVisible(e.IsVisible);
+        if (e.IsVisible) QueueHistoryRefresh();
+    }
+
+    private void QueueHistoryRefresh()
+    {
+        if (_disposed) return;
+        var request = _historyRefresh.TryBegin();
+        if (request == null) return;
+        _ = Task.Run(async () =>
+        {
+            var published = false;
+            try
+            {
+                var results = await QueryCore(request.Ticket.Query, request.Ticket.Token, false);
+                if (!_disposed && _historyRefresh.CanPublish(request))
+                {
+                    ResultsUpdated?.Invoke(this, new ResultUpdatedEventArgs
+                    {
+                        Query = request.Ticket.Query,
+                        Results = results,
+                        Token = request.Ticket.Token
+                    });
+                    published = true;
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Context?.LogWarn(ClassName, $"History refresh failed (HRESULT 0x{ex.HResult:X8}).");
+            }
+            finally
+            {
+                if (_historyRefresh.Complete(request, published)) QueueHistoryRefresh();
+            }
+        });
+    }
+
     #endregion
 
     #region ISavable Interface
@@ -1081,6 +1140,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         var clipboardText = e.PlainText ?? clipboardMonitor.ClipboardText;
         var clipboardRtfText = e.RichText ?? clipboardMonitor.ClipboardRtfText;
         var capturedAt = DateTime.Now;
+        bool added = false;
         await RecordsLock.WaitAsync();
         try
         {
@@ -1096,6 +1156,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             if (!clipboardData.IsNull())
             {
                 AddClipboardDataItem(clipboardData, encodedImage);
+                added = true;
             }
         }
         catch (Exception ex)
@@ -1106,6 +1167,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         {
             RecordsLock.Release();
         }
+        if (added) QueueHistoryRefresh();
     }
 
     public ClipboardData GetClipboardDataItem(object? content, DataType dataType, string hashId, DateTime createTime, SourceApplication source, string clipboardText, string clipboardRtfText) =>
@@ -1114,7 +1176,10 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
     private ClipboardData GetClipboardDataItem(object? content, DataType dataType, string hashId, DateTime createTime, SourceApplication source, string clipboardText, string clipboardRtfText, out string? encodedImage)
     {
         encodedImage = null;
-        if (content is null || dataType == DataType.Other)
+        if (content is null || dataType == DataType.Other ||
+            ((dataType == DataType.PlainText || dataType == DataType.RichText) &&
+                content is not string { Length: > 0 }) ||
+            (dataType == DataType.Files && content is not string[] { Length: > 0 }))
         {
             return ClipboardData.NULL;
         }
@@ -1159,15 +1224,11 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         }
         if (dataType == DataType.RichText)
         {
-            // due to some bugs, we need to convert rtf to plain text
-            if (string.IsNullOrEmpty(clipboardText))
-            {
-                clipboardData.PlainText = StringUtils.ConvertRtfToPlainText(clipboardRtfText);
-            }
-            else
-            {
-                clipboardData.PlainText = clipboardText;
-            }
+            // The Windows monitor already extracts the RTF text on an STA.
+            // Legacy callers may still need the existing conversion fallback.
+            clipboardData.PlainText = string.IsNullOrEmpty(clipboardText)
+                ? StringUtils.ConvertRtfToPlainText(clipboardRtfText)
+                : clipboardText;
         }
 
         return clipboardData;
@@ -1183,6 +1244,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             ClipboardData = clipboardData,
             PreviewPanel = new Lazy<UserControl>(() => new PreviewPanel(this, clipboardData))
         });
+        _historyRefresh.Changed();
 
         // update score
         ScoreHelper.Add();
@@ -1214,6 +1276,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
     private void AddClipboardDataItem(List<ClipboardData> clipboardDataList)
     {
         var removeCount = RecordsList.Count + clipboardDataList.Count - Settings.MaxRecords;
+        if (clipboardDataList.Count != 0) _historyRefresh.Changed();
 
         foreach (var clipboardData in clipboardDataList)
         {
@@ -1314,9 +1377,21 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         }
     }
 
-    private void WindowsClipboardHelper_OnHistoryItemAdded(object? sender, ClipboardData e)
+    private async void WindowsClipboardHelper_OnHistoryItemAdded(object? sender, ClipboardData e)
     {
-        AddClipboardDataItem(e);
+        await RecordsLock.WaitAsync();
+        try
+        {
+            if (_disposed || e.IsNull() || ((e.DataType == DataType.PlainText || e.DataType == DataType.RichText) &&
+                e.Data is not string { Length: > 0 })) return;
+            AddClipboardDataItem(e);
+        }
+        catch (Exception ex)
+        {
+            Context?.LogWarn(ClassName, $"Windows history update failed (HRESULT 0x{ex.HResult:X8}).");
+        }
+        finally { RecordsLock.Release(); }
+        QueueHistoryRefresh();
     }
 
     private async void WindowsClipboardHelper_OnHistoryItemRemoved(object? sender, string[] e)
@@ -1325,6 +1400,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         try
         {
             RemoveRecordsFromSystem(r => e.Contains(r.HashId));
+            _historyRefresh.Changed();
         }
         finally
         {
@@ -1346,6 +1422,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 }
                 RecordsList.Remove(clipboardDataPair);
                 RecordsList.AddFirst(clipboardDataPair);
+                _historyRefresh.Changed();
                 Context.LogDebug(ClassName, $"Updated pin status for record: {e.HashId}, pinned: {e.Pinned}");
             }
             else
@@ -1695,6 +1772,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
             record.Dispose();
         }
         RecordsList.Clear();
+        _historyRefresh.Changed();
     }
 
     private void ReQuery()
@@ -1734,6 +1812,11 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                 }
                 score = match.Score;
             }
+
+            // Old releases could persist zero-length text after a failed provider
+            // read. Hide only genuinely empty payloads; do not delete stored data.
+            if ((clipboardData.DataType == DataType.PlainText || clipboardData.DataType == DataType.RichText) &&
+                clipboardData.Data is not string { Length: > 0 }) return null;
 
             // Return result
             var title = clipboardData.GetTitle(CultureInfo);
@@ -2407,6 +2490,8 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
 
         // Stop accepting queued copy actions and wait for an active write/paste to finish.
         _disposed = true;
+        _historyRefresh.Dispose();
+        if (Context != null) Context.API.VisibilityChanged -= OnLauncherVisibilityChanged;
         await CopyActionLock.WaitAsync();
         try
         {
