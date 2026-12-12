@@ -472,10 +472,26 @@ public partial struct ClipboardData : IEquatable<ClipboardData>, IDisposable
     {
         if (title == null || currentCultureInfo != cultureInfo)
         {
-            title = MyRegex().Replace(GetText(cultureInfo, filePaths).Trim(), string.Empty);
+            var value = GetText(cultureInfo, filePaths);
+            title = MyRegex().Replace(value.Trim(), string.Empty);
+            if (title.Length == 0 && value.Length != 0)
+                title = FormatInvisibleText(value);
+            if (title.Length == 0 && DataType == DataType.RichText && Data is string { Length: > 0 })
+                title = "[RTF]";
             currentCultureInfo = cultureInfo;
         }
         return title;
+    }
+
+    internal static string FormatInvisibleText(string value)
+    {
+        // Keep intentional whitespace in the clipboard payload; only label its preview.
+        var prefix = value.Length > 32 ? value[..32] : value;
+        return string.Concat(prefix.Select(c => c switch
+        {
+            ' ' => "␠", '\t' => "⇥", '\r' => "␍", '\n' => "↵", '\v' => "␋",
+            _ => $"U+{(int)c:X4} "
+        })) + (value.Length > prefix.Length ? "…" : string.Empty);
     }
 
     [GeneratedRegex("(\\r|\\n|\\t|\\v)")]

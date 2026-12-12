@@ -55,6 +55,16 @@ public static class NativeClipboard
 
     internal static byte[] EncodeRtf(string rtf, Encoding fallbackEncoding)
     {
+        var encoding = ResolveRtfEncoding(rtf, fallbackEncoding);
+        var strictEncoding = (Encoding)encoding.Clone();
+        strictEncoding.EncoderFallback = EncoderFallback.ExceptionFallback;
+        ValidateRtfEncoding(strictEncoding);
+        if (rtf.Contains('\0')) throw new FormatException("RTF contains an embedded NUL.");
+        return strictEncoding.GetBytes(rtf + "\0");
+    }
+
+    private static Encoding ResolveRtfEncoding(string rtf, Encoding fallbackEncoding)
+    {
         // Only inspect the initial RTF header, not escaped text or nested destinations.
         var header = Regex.Match(rtf, @"\A\s*\{\\rtf[0-9]+(?:[ \r\n\t]*\\[a-zA-Z]+(?:-?[0-9]+)?[ ]?)*").Value;
         var declared = Regex.Match(header, @"\\ansicpg(?![a-zA-Z])(?<page>-?[0-9]+)?");
@@ -72,19 +82,53 @@ public static class NativeClipboard
         else if (Regex.IsMatch(header, @"\\pca(?![a-zA-Z0-9])"))
             encoding = CodePagesEncodingProvider.Instance.GetEncoding(850)!;
 
-        // Preserve existing RTF escapes verbatim. Fail before opening the clipboard if
-        // literal characters cannot be represented, rather than silently replacing them.
-        var strictEncoding = (Encoding)encoding.Clone();
-        strictEncoding.EncoderFallback = EncoderFallback.ExceptionFallback;
-        // RTF control words and the clipboard terminator require ASCII-compatible bytes.
-        // UTF-16/32 and stateful encodings that change ASCII syntax are not valid here.
+        return encoding;
+    }
+
+    private static void ValidateRtfEncoding(Encoding encoding)
+    {
         var ascii = new char[128];
         for (int i = 0; i < ascii.Length; i++) ascii[i] = (char)i;
-        if (!strictEncoding.GetBytes(ascii).AsSpan().SequenceEqual(Encoding.ASCII.GetBytes(ascii)))
+        if (!encoding.GetBytes(ascii).AsSpan().SequenceEqual(Encoding.ASCII.GetBytes(ascii)))
             throw new FormatException("RTF code page is not ASCII-compatible.");
-        if (rtf.Contains('\0'))
-            throw new FormatException("RTF contains an embedded NUL.");
-        return strictEncoding.GetBytes(rtf + "\0");
+    }
+
+    internal static string? DecodeUnicodeText(byte[]? bytes)
+    {
+        if (bytes == null || bytes.Length < 2) return null;
+        for (int i = 0; i + 1 < bytes.Length; i += 2)
+        {
+            if (bytes[i] != 0 || bytes[i + 1] != 0) continue;
+            try { return new UnicodeEncoding(false, false, true).GetString(bytes, 0, i); }
+            catch (DecoderFallbackException) { return null; }
+        }
+        // CF_UNICODETEXT requires a UTF-16 NUL terminator.
+        return null;
+    }
+
+    internal static string? DecodeRtf(byte[]? bytes, Encoding fallbackEncoding)
+    {
+        if (bytes == null) return null;
+        var end = Array.IndexOf(bytes, (byte)0);
+        if (end <= 0) return null;
+        try
+        {
+            var header = Encoding.Latin1.GetString(bytes, 0, end);
+            if (!header.TrimStart().StartsWith(@"{\rtf", StringComparison.Ordinal)) return null;
+            var encoding = (Encoding)ResolveRtfEncoding(header, fallbackEncoding).Clone();
+            encoding.DecoderFallback = DecoderFallback.ExceptionFallback;
+            ValidateRtfEncoding(encoding);
+            var text = encoding.GetString(bytes, 0, end);
+            // Binary RTF is not a managed string representation. Let the WinRT
+            // provider handle it rather than truncating an embedded NUL.
+            if (Regex.IsMatch(text, @"\\bin-?[0-9]+") || !text.TrimEnd().EndsWith("}", StringComparison.Ordinal))
+                return null;
+            return text;
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     public static void SetRichText(string rtf, string plainText)
@@ -209,7 +253,7 @@ public static class NativeClipboard
     {
         private readonly Func<uint> _sequence;
         private readonly Func<IntPtr> _owner;
-        private readonly IntPtr _expectedOwner;
+        private IntPtr _expectedOwner;
         private uint _expectedSequence;
         private bool _invalid;
 
@@ -222,17 +266,24 @@ public static class NativeClipboard
         }
 
         internal bool IsCurrent() => !_invalid && _expectedSequence != 0 &&
-            _sequence() == _expectedSequence && _owner() == _expectedOwner;
+            _sequence() == _expectedSequence && OwnerMatches(_owner());
+
+        // The owner window can disappear while immediate-rendered data stays in
+        // the clipboard (including our own short-lived native writer window).
+        private bool OwnerMatches(IntPtr owner) => owner == _expectedOwner ||
+            owner == IntPtr.Zero;
 
         internal bool AdvanceAfterProtectedRead()
         {
             var sequence = _sequence();
-            if (_invalid || sequence == 0 || _owner() != _expectedOwner)
+            var owner = _owner();
+            if (_invalid || sequence == 0 || !OwnerMatches(owner))
             {
                 _invalid = true;
                 return false;
             }
             _expectedSequence = sequence;
+            _expectedOwner = owner;
             return true;
         }
     }
@@ -257,22 +308,62 @@ public static class NativeClipboard
         try
         {
             if (context != null && !context.IsCurrent()) return null;
-            var memory = GetClipboardData(format);
+            var bytes = CopyGlobalBytes(format);
             if (context != null && !context.AdvanceAfterProtectedRead()) return null;
-            if (memory == IntPtr.Zero) return null;
-            var size = GlobalSize(memory).ToUInt64();
-            if (size == 0 || size > int.MaxValue) return null;
-            var pointer = GlobalLock(memory);
-            if (pointer == IntPtr.Zero) return null;
-            try
-            {
-                var bytes = new byte[(int)size];
-                Marshal.Copy(pointer, bytes, 0, bytes.Length);
-                return bytes;
-            }
-            finally { GlobalUnlock(memory); }
+            return bytes;
         }
         finally { CloseClipboard(); }
+    }
+
+    // Only call under OpenClipboard; the caller owns the returned byte array.
+    private static byte[]? CopyGlobalBytes(uint format)
+    {
+        var memory = GetClipboardData(format);
+        if (memory == IntPtr.Zero) return null;
+        var size = GlobalSize(memory).ToUInt64();
+        if (size == 0 || size > int.MaxValue) return null;
+        var pointer = GlobalLock(memory);
+        if (pointer == IntPtr.Zero) return null;
+        try
+        {
+            var bytes = new byte[(int)size];
+            Marshal.Copy(pointer, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally { GlobalUnlock(memory); }
+    }
+
+    internal sealed record TextSnapshot(string Plain, string Rich)
+    {
+        internal bool HasContent => Plain.Length != 0 || Rich.Length != 0;
+    }
+
+    internal static bool HasNativeText()
+    {
+        var rtf = RegisterClipboardFormat("Rich Text Format");
+        return IsClipboardFormatAvailable(UnicodeText) ||
+            (rtf != 0 && IsClipboardFormatAvailable(rtf));
+    }
+
+    internal static TextSnapshot? ReadNativeText(ReadContext context)
+    {
+        var rtf = RegisterClipboardFormat("Rich Text Format");
+        if (!OpenClipboard(IntPtr.Zero)) throw new COMException("Clipboard is busy.", CantOpen);
+        byte[]? plainBytes = null, richBytes = null;
+        try
+        {
+            if (!context.IsCurrent()) return null;
+            if (IsClipboardFormatAvailable(UnicodeText)) plainBytes = CopyGlobalBytes(UnicodeText);
+            if (rtf != 0 && IsClipboardFormatAvailable(rtf)) richBytes = CopyGlobalBytes(rtf);
+            if (!context.AdvanceAfterProtectedRead()) return null;
+        }
+        finally { CloseClipboard(); }
+
+        var plain = DecodeUnicodeText(plainBytes) ?? string.Empty;
+        var rich = DecodeRtf(richBytes, CodePagesEncodingProvider.Instance.GetEncoding((int)GetACP()) ?? Encoding.Default)
+            ?? string.Empty;
+        var snapshot = new TextSnapshot(plain, rich);
+        return snapshot.HasContent ? snapshot : null;
     }
 
     // Materialize known formats before using WinRT, without parsing their payloads

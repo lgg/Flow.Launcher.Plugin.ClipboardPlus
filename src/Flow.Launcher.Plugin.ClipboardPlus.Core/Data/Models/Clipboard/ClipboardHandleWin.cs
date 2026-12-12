@@ -112,7 +112,8 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
             async Task<DataPackageView?> GetView() =>
                 await Read(() => Task.FromResult<DataPackageView?>(Clipboard.GetContent()));
 
-            var dataObj = hasNativeImage ? null : await GetView();
+            var hasNativeText = formats.Texts && NativeClipboard.HasNativeText();
+            var dataObj = hasNativeImage || hasNativeText ? null : await GetView();
             if (formats.Images && (hasNativeImage || (dataObj != null && IsDataImage(dataObj))))
             {
                 // A successfully copied native image is independent of later clipboard changes.
@@ -157,28 +158,57 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                 }
                 if (!Active() || !Current()) return;
                 _context?.LogWarn(ClassName, "Image capture failed after bounded retries.");
-                dataObj = await GetView();
             }
 
-            if (!Active() || !Current() || dataObj == null) return;
+            if (!Active() || !Current()) return;
+            // Prefer a complete owned Unicode/RTF snapshot over two separate
+            // clipboard opens (materialize then WinRT), which can race PasteBar.
+            if (formats.Texts && NativeClipboard.HasNativeText())
+            {
+                var native = await Read(() => Task.Run(() => NativeClipboard.ReadNativeText(readContext)),
+                    owned: true, retryOnNull: false);
+                if (native != null)
+                {
+                    var plain = native.Plain;
+                    if (plain.Length == 0 && native.Rich.Length != 0)
+                        plain = await Win32Helper.StartSTATaskAsync(() => StringUtils.ConvertRtfToPlainText(native.Rich)) ?? string.Empty;
+                    var type = native.Rich.Length == 0 ? DataType.PlainText : DataType.RichText;
+                    monitor.TryPublish(generation, type == DataType.PlainText ? plain : native.Rich,
+                        type, source, plain, native.Rich);
+                    return;
+                }
+            }
+
+            if (!Active() || !Current()) return;
+            dataObj ??= await GetView();
+            if (dataObj == null) return;
             if (formats.Texts && IsDataText(dataObj))
             {
                 var captured = await Read<Tuple<string, string, DataType>>(async () =>
                 {
-                    // Materialize the native text formats while protected, then let
-                    // WinRT interpret the same item. Never rebase an unlocked read.
-                    var hasRichText = IsDataRichText(dataObj);
-                    if (!await Task.Run(() => NativeClipboard.PrepareTextOrFiles(readContext, true, hasRichText)))
-                        return null;
                     if (!Active() || !Current()) return null;
                     var view = Clipboard.GetContent();
                     if (view == null || !IsDataText(view)) return null;
                     var (plain, rich, type) = await GetTextContentAsync(view);
+                    if (plain.Length == 0 && rich.Length == 0) return null;
+                    if (plain.Length == 0 && rich.Length != 0)
+                        plain = await Win32Helper.StartSTATaskAsync(() => StringUtils.ConvertRtfToPlainText(rich)) ?? string.Empty;
                     return Tuple.Create(plain, rich, type);
                 });
                 if (captured != null)
+                {
                     monitor.TryPublish(generation, captured.Item3 == DataType.PlainText ? captured.Item1 : captured.Item2,
                         captured.Item3, source, captured.Item1, captured.Item2);
+                    return;
+                }
+                // A provider can advertise text and return an empty value. Use
+                // WPF's independent STA read as the last guarded fallback.
+                if (Active() && Current())
+                {
+                    var plain = await Read(() => Win32Helper.StartSTATaskAsync(() => System.Windows.Clipboard.GetText()), retryOnNull: false);
+                    if (!string.IsNullOrEmpty(plain))
+                        monitor.TryPublish(generation, plain, DataType.PlainText, source, plain);
+                }
             }
             else if (formats.Files && IsDataFiles(dataObj))
             {
@@ -340,24 +370,22 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
     /// </summary>
     private static async Task<string> GetTextAsync(DataPackageView dataObj)
     {
-        string? text = null;
-        if (dataObj.Contains(StandardDataFormats.Text))
+        foreach (var format in new[] { StandardDataFormats.Text, "AnsiText", "OEMText", "TEXT" })
         {
-            text = await dataObj.GetTextAsync();
+            if (!dataObj.Contains(format)) continue;
+            try
+            {
+                var text = format == StandardDataFormats.Text ? await dataObj.GetTextAsync()
+                    : await dataObj.GetDataAsync(format) as string;
+                if (!string.IsNullOrEmpty(text)) return text;
+            }
+            catch (COMException ex) when (ex.HResult == DV_E_FORMATETC || ex.HResult == DV_E_TYMED ||
+                ex.HResult == DV_E_CLIPFORMAT || ex.HResult == CLIPBOARD_E_BAD_DATA)
+            {
+                // A format can be advertised but unavailable. Try the next.
+            }
         }
-        else if (dataObj.Contains("AnsiText"))
-        {
-            text = await dataObj.GetDataAsync("AnsiText") as string;
-        }
-        else if (dataObj.Contains("OEMText"))
-        {
-            text = await dataObj.GetDataAsync("OEMText") as string;
-        }
-        else if (dataObj.Contains("TEXT"))
-        {
-            text = await dataObj.GetDataAsync("TEXT") as string;
-        }
-        return text ?? string.Empty;
+        return string.Empty;
     }
 
     public static async Task<string[]?> GetFilesContentAsync(DataPackageView dataObj)

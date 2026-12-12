@@ -34,3 +34,10 @@ If clipboard access is genuinely unavailable throughout all retry attempts, one 
 - [ ] Copy two different items rapidly from the same owner. Confirm the later data is never attributed to the old capture.
 - [ ] Pause then resume while capture is waiting for the clipboard or for the history lock. Confirm no previous-session entry or cache file is produced. Already admitted records may finish persistence.
 - [ ] Compare search responsiveness with a large delayed image and verify clean exit. Native API rendering is not cancellable; invalidated results must be ignored.
+
+## Fork 3.1.7 regression validation
+
+- [ ] With PasteBar enabled, copy nonempty Chrome text, formatted text and a screenshot. Verify the newest Clipboard+ entry contains the real payload, not a blank row.
+- [ ] Copy intentional whitespace; its preview is visible and the restored payload remains unchanged.
+- [ ] Keep the bare cbp query, hide Flow Launcher, copy new data and reopen it without typing. Confirm the results update without resetting the search or opening/closing submenus.
+- [ ] Repeat while capture is still pending on reopen; verify it updates after commit, and changing to another plugin cancels the previous refresh.

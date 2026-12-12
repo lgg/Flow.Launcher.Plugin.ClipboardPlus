@@ -430,4 +430,63 @@ public class ClipboardContentionTests
         Assert.Null(result);
         Assert.Equal(2, calls);
     }
+
+    [Theory]
+    [InlineData("Chrome text Ω — Привет")]
+    [InlineData("  \r\n\t")]
+    public void NativeUnicodeTextPreservesContentAndWhitespace(string input)
+    {
+        var bytes = NativeClipboard.EncodeText(input);
+        Assert.Equal(input, NativeClipboard.DecodeUnicodeText(bytes));
+    }
+
+    [Fact]
+    public void NativeUnicodeRejectsUnterminatedOrInvalidData()
+    {
+        Assert.Null(NativeClipboard.DecodeUnicodeText(new byte[] { 65, 0 }));
+        Assert.Null(NativeClipboard.DecodeUnicodeText(new byte[] { 0, 0xD8, 0, 0 }));
+        Assert.Equal("", NativeClipboard.DecodeUnicodeText(new byte[] { 0, 0 }));
+    }
+
+    [Fact]
+    public void NativeUnicodeIgnoresPaddingAfterTerminator()
+    {
+        Assert.Equal("A", NativeClipboard.DecodeUnicodeText(new byte[] { 65, 0, 0, 0, 66, 0 }));
+    }
+
+    [Fact]
+    public void NativeRtfUsesDeclaredCodePageAndPreservesEscapes()
+    {
+        const string input = @"{\rtf1\ansi\ansicpg1251 Привет \u937?}";
+        var fallback = Encoding.Latin1;
+        Assert.Equal(input, NativeClipboard.DecodeRtf(NativeClipboard.EncodeRtf(input, fallback), fallback));
+        Assert.Null(NativeClipboard.DecodeRtf(Encoding.ASCII.GetBytes(@"{\rtf1\bin4 abc}" + "\0"), fallback));
+    }
+
+    [Fact]
+    public void TextSnapshotDoesNotTreatWhitespaceAsEmpty()
+    {
+        Assert.False(new NativeClipboard.TextSnapshot("", "").HasContent);
+        Assert.True(new NativeClipboard.TextSnapshot(" \t", "").HasContent);
+        Assert.True(new NativeClipboard.TextSnapshot("", @"{\rtf1 text}").HasContent);
+    }
+
+    [Fact]
+    public void OwnerWindowDestructionDoesNotInvalidateUnchangedImmediateData()
+    {
+        uint seq = 8;
+        var owner = new IntPtr(1);
+        var context = new NativeClipboard.ReadContext(seq, owner, () => seq, () => owner);
+        owner = IntPtr.Zero;
+        Assert.True(context.IsCurrent());
+        Assert.True(context.AdvanceAfterProtectedRead());
+        owner = new IntPtr(2);
+        Assert.False(context.IsCurrent());
+    }
+
+    [Fact]
+    public void WhitespaceHistoryTitleIsVisibleWithoutChangingPayload()
+    {
+        Assert.Equal("␠⇥␍↵", Flow.Launcher.Plugin.ClipboardPlus.Core.Data.Models.ClipboardData.FormatInvisibleText(" \t\r\n"));
+    }
 }
