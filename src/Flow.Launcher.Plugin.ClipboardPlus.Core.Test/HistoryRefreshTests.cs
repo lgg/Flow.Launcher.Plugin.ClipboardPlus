@@ -90,4 +90,36 @@ public class HistoryRefreshTests
         // The next actual visibility or history event may retry.
         Assert.NotNull(state.TryBegin());
     }
+
+    [Fact]
+    public void ReopenDuringRejectedPublicationStillSchedulesFreshResults()
+    {
+        var state = new HistoryRefreshState<string>();
+        state.SetVisible(true);
+        state.CompleteInitial(state.Remember("cbp", CancellationToken.None));
+        state.Changed();
+        var request = Assert.IsType<HistoryRefreshState<string>.Request>(state.TryBegin());
+        state.SetVisible(false);
+        Assert.False(state.CanPublish(request));
+        state.SetVisible(true);
+        Assert.Null(state.TryBegin());
+        Assert.True(state.Complete(request, false));
+        var replacement = Assert.IsType<HistoryRefreshState<string>.Request>(state.TryBegin());
+        Assert.True(state.CanPublish(replacement));
+        Assert.False(state.Complete(replacement, true));
+    }
+
+    [Fact]
+    public void ReopenRetainedQueryWithoutHistoryNotificationRefreshesOnce()
+    {
+        var state = new HistoryRefreshState<string>();
+        state.SetVisible(true);
+        state.CompleteInitial(state.Remember("cbp", CancellationToken.None));
+        Assert.Null(state.TryBegin());
+        state.SetVisible(false);
+        state.SetVisible(true);
+        var request = Assert.IsType<HistoryRefreshState<string>.Request>(state.TryBegin());
+        Assert.False(state.Complete(request, true));
+        Assert.Null(state.TryBegin());
+    }
 }

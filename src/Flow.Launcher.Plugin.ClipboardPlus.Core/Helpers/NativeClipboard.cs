@@ -333,7 +333,7 @@ public static class NativeClipboard
         finally { GlobalUnlock(memory); }
     }
 
-    internal sealed record TextSnapshot(string Plain, string Rich)
+    internal sealed record TextSnapshot(string Plain, string Rich, bool RequiresRichFallback = false)
     {
         internal bool HasContent => Plain.Length != 0 || Rich.Length != 0;
     }
@@ -350,11 +350,13 @@ public static class NativeClipboard
         var rtf = RegisterClipboardFormat("Rich Text Format");
         if (!OpenClipboard(IntPtr.Zero)) throw new COMException("Clipboard is busy.", CantOpen);
         byte[]? plainBytes = null, richBytes = null;
+        bool richAdvertised = false;
         try
         {
             if (!context.IsCurrent()) return null;
             if (IsClipboardFormatAvailable(UnicodeText)) plainBytes = CopyGlobalBytes(UnicodeText);
-            if (rtf != 0 && IsClipboardFormatAvailable(rtf)) richBytes = CopyGlobalBytes(rtf);
+            richAdvertised = rtf != 0 && IsClipboardFormatAvailable(rtf);
+            if (richAdvertised) richBytes = CopyGlobalBytes(rtf);
             if (!context.AdvanceAfterProtectedRead()) return null;
         }
         finally { CloseClipboard(); }
@@ -362,37 +364,20 @@ public static class NativeClipboard
         var plain = DecodeUnicodeText(plainBytes) ?? string.Empty;
         var rich = DecodeRtf(richBytes, CodePagesEncodingProvider.Instance.GetEncoding((int)GetACP()) ?? Encoding.Default)
             ?? string.Empty;
-        var snapshot = new TextSnapshot(plain, rich);
+        var snapshot = new TextSnapshot(plain, rich, richAdvertised && rich.Length == 0);
         return snapshot.HasContent ? snapshot : null;
     }
 
-    // Materialize known formats before using WinRT, without parsing their payloads
-    // or holding OpenClipboard across WinRT/OLE calls. WinRT retains its existing
-    // conversion semantics (including rich text and virtual storage items).
-    internal static bool PrepareTextOrFiles(ReadContext context, bool text, bool rich)
+    // HDROP materialization is protected; WinRT still handles storage items,
+    // including its virtual-file conversion semantics.
+    internal static bool PrepareFiles(ReadContext context)
     {
-        var rtf = rich ? RegisterClipboardFormat("Rich Text Format") : 0;
-        var hasNative = text ? IsClipboardFormatAvailable(UnicodeText) || IsClipboardFormatAvailable(1) ||
-            IsClipboardFormatAvailable(7) || (rtf != 0 && IsClipboardFormatAvailable(rtf)) : IsClipboardFormatAvailable(FileDrop);
-        if (!hasNative) return context.IsCurrent();
+        if (!IsClipboardFormatAvailable(FileDrop)) return context.IsCurrent();
         if (!OpenClipboard(IntPtr.Zero)) throw new COMException("Clipboard is busy.", CantOpen);
         try
         {
             if (!context.IsCurrent()) return false;
-            if (text)
-            {
-                foreach (var format in new uint[] { UnicodeText, 1, 7 })
-                {
-                    if (!IsClipboardFormatAvailable(format)) continue;
-                    if (GetClipboardData(format) != IntPtr.Zero) break;
-                }
-                if (rich)
-                {
-                    if (rtf != 0 && IsClipboardFormatAvailable(rtf)) _ = GetClipboardData(rtf);
-                }
-            }
-            else if (IsClipboardFormatAvailable(FileDrop))
-                _ = GetClipboardData(FileDrop);
+            if (IsClipboardFormatAvailable(FileDrop)) _ = GetClipboardData(FileDrop);
             return context.AdvanceAfterProtectedRead();
         }
         finally { CloseClipboard(); }

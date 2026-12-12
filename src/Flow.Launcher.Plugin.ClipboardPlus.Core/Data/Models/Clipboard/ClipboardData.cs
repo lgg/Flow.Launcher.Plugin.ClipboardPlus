@@ -474,7 +474,8 @@ public partial struct ClipboardData : IEquatable<ClipboardData>, IDisposable
         {
             var value = GetText(cultureInfo, filePaths);
             title = MyRegex().Replace(value.Trim(), string.Empty);
-            if (title.Length == 0 && value.Length != 0)
+            if ((title.Length == 0 || title.All(c => char.IsControl(c) || char.IsWhiteSpace(c) ||
+                char.GetUnicodeCategory(c) == UnicodeCategory.Format)) && value.Length != 0)
                 title = FormatInvisibleText(value);
             if (title.Length == 0 && DataType == DataType.RichText && Data is string { Length: > 0 })
                 title = "[RTF]";

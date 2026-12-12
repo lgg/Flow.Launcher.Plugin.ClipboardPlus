@@ -13,6 +13,7 @@ using System.Windows.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Streams;
+using Flow.Launcher.Plugin.ClipboardPlus.Core.Utils;
 
 namespace Flow.Launcher.Plugin.ClipboardPlus.Core.Data.Models;
 
@@ -170,11 +171,30 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
                 if (native != null)
                 {
                     var plain = native.Plain;
-                    if (plain.Length == 0 && native.Rich.Length != 0)
-                        plain = await Win32Helper.StartSTATaskAsync(() => StringUtils.ConvertRtfToPlainText(native.Rich)) ?? string.Empty;
-                    var type = native.Rich.Length == 0 ? DataType.PlainText : DataType.RichText;
-                    monitor.TryPublish(generation, type == DataType.PlainText ? plain : native.Rich,
-                        type, source, plain, native.Rich);
+                    var rich = native.Rich;
+                    // If the native RTF representation is unsupported, try WinRT
+                    // without sacrificing the already-owned Unicode text on failure.
+                    if (native.RequiresRichFallback && Active() && Current())
+                    {
+                        try
+                        {
+                            rich = await Read<string>(async () =>
+                            {
+                                var view = Clipboard.GetContent();
+                                return view != null && IsDataRichText(view) ? await view.GetRtfAsync() : null;
+                            }, retryOnNull: false) ?? string.Empty;
+                        }
+                        catch (COMException ex)
+                        {
+                            _context?.LogWarn(ClassName, $"Rich text fallback failed (HRESULT 0x{ex.HResult:X8}).");
+                        }
+                    }
+                    if (!Active()) return;
+                    if (plain.Length == 0 && rich.Length != 0)
+                        plain = await Win32Helper.StartSTATaskAsync(() => StringUtils.ConvertRtfToPlainText(rich)) ?? string.Empty;
+                    var type = rich.Length == 0 ? DataType.PlainText : DataType.RichText;
+                    monitor.TryPublish(generation, type == DataType.PlainText ? plain : rich,
+                        type, source, plain, rich);
                     return;
                 }
             }
@@ -214,7 +234,7 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
             {
                 var files = await Read<string[]>(async () =>
                 {
-                    if (!await Task.Run(() => NativeClipboard.PrepareTextOrFiles(readContext, false, false)))
+                    if (!await Task.Run(() => NativeClipboard.PrepareFiles(readContext)))
                         return null;
                     if (!Active() || !Current()) return null;
                     var view = Clipboard.GetContent();
@@ -359,7 +379,13 @@ internal class ClipboardHandleWin : BaseClipboardHandle, IDisposable
         var richText = string.Empty;
         if (IsDataRichText(dataObj))
         {
-            richText = await dataObj.GetRtfAsync() ?? string.Empty;
+            try { richText = await dataObj.GetRtfAsync() ?? string.Empty; }
+            catch (COMException ex) when (plainText.Length != 0 && (ex.HResult == DV_E_FORMATETC ||
+                ex.HResult == DV_E_TYMED || ex.HResult == DV_E_CLIPFORMAT || ex.HResult == CLIPBOARD_E_BAD_DATA))
+            {
+                // Keep the valid plain representation if the advertised rich
+                // representation cannot be read.
+            }
         }
 
         return (plainText, richText, string.IsNullOrEmpty(richText) ? DataType.PlainText : DataType.RichText);

@@ -489,4 +489,16 @@ public class ClipboardContentionTests
     {
         Assert.Equal("␠⇥␍↵", Flow.Launcher.Plugin.ClipboardPlus.Core.Data.Models.ClipboardData.FormatInvisibleText(" \t\r\n"));
     }
+
+    [Fact]
+    public void WhitespaceRecordHasNonemptyTitleAndOriginalCopyValue()
+    {
+        var data = new ClipboardData(" \t", DataType.PlainText, false)
+        {
+            HashId = "synthetic", SenderApp = "test", InitScore = 0,
+            CreateTime = DateTime.UnixEpoch, Pinned = false, Saved = false
+        };
+        Assert.Equal("␠⇥", data.GetTitle(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(" \t", data.DataToValid());
+    }
 }

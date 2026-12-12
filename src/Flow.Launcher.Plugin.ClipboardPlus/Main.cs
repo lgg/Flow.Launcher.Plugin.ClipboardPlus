@@ -11,6 +11,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using WindowsInput;
+using Flow.Launcher.Plugin.ClipboardPlus.Core.Data.Models;
 
 namespace Flow.Launcher.Plugin.ClipboardPlus;
 
@@ -146,6 +147,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
     {
         // Only a bare action-keyword query may be refreshed automatically.
         // The host cancels this token when a different query supersedes it.
+        if (token.IsCancellationRequested) return EmptyResults;
         var bare = !string.IsNullOrEmpty(query.ActionKeyword) &&
             string.IsNullOrWhiteSpace(query.Search) && query.FirstSearch != Settings.ClearKeyword;
         var ticket = _historyRefresh.Remember(bare ? query : null, token);
@@ -519,7 +521,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
                         }
                     }
 
-                    Context.LogDebug(ClassName, $"Searched {querySearch} and added {results.Count} records successfully");
+                    Context.LogDebug(ClassName, $"Added {results.Count} matching records successfully");
                 }
             }
             finally
@@ -1399,6 +1401,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         await RecordsLock.WaitAsync();
         try
         {
+            if (_disposed) return;
             RemoveRecordsFromSystem(r => e.Contains(r.HashId));
             _historyRefresh.Changed();
         }
@@ -1413,6 +1416,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         await RecordsLock.WaitAsync();
         try
         {
+            if (_disposed) return;
             var clipboardDataPair = RecordsList.FirstOrDefault(r => r.ClipboardData.HashId == e.HashId);
             if (clipboardDataPair != null)
             {
@@ -1441,6 +1445,7 @@ public class ClipboardPlus : IAsyncPlugin, IAsyncReloadable, IContextMenu, IPlug
         await RecordsLock.WaitAsync();
         try
         {
+            if (_disposed) return;
             if (e)
             {
                 await InitRecordsFromSystemAsync(true);

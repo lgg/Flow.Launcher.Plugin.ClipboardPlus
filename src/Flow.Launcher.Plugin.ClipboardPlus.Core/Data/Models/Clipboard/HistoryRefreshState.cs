@@ -25,7 +25,7 @@ internal sealed class HistoryRefreshState<T> where T : class
     {
         lock (_gate)
         {
-            if (_disposed) return null;
+            if (_disposed || token.IsCancellationRequested) return null;
             _current = query == null ? null : new Ticket(query, token, _revision);
             return _current;
         }
@@ -48,7 +48,14 @@ internal sealed class HistoryRefreshState<T> where T : class
 
     internal void SetVisible(bool visible)
     {
-        lock (_gate) { if (!_disposed) _visible = visible; }
+        lock (_gate)
+        {
+            if (_disposed || _visible == visible) return;
+            _visible = visible;
+            // Each reopen is also an explicit refresh opportunity. This avoids
+            // retaining a stale host-side result even if no new event arrived.
+            if (visible && _current != null) _revision++;
+        }
     }
 
     private bool Eligible() => !_disposed && _visible &&
@@ -68,7 +75,7 @@ internal sealed class HistoryRefreshState<T> where T : class
     internal bool CanPublish(Request request)
     {
         lock (_gate) return !_disposed && _visible && ReferenceEquals(_current, request.Ticket) &&
-            !request.Ticket.Token.IsCancellationRequested;
+            !request.Ticket.Token.IsCancellationRequested && _revision == request.Revision;
     }
 
     // Do not loop on a failed publication unless a newer request actually arrived.
